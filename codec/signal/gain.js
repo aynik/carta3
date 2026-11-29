@@ -97,7 +97,7 @@ function applyLayeredGainRegions(words, unit, pairBase, selector) {
           )
         )
       }
-      matrixOffset = interpolationOffset + (GAIN_SLOT_COUNT - 1) * SUBBAND_COUNT
+      matrixOffset = interpolationOffset + GAIN_SLOT_COUNT * SUBBAND_COUNT
       region = nextRegion
       currentGain = nextGain
       if (nextGain !== LAYER_GAIN_NEUTRAL_LEVEL) break
@@ -402,7 +402,7 @@ export function applyInverseGainScale(synthesis, blockIndex, pairTable) {
         factor
       )
     }
-    destinationBase += (GAIN_SLOT_COUNT - 1) * SUBBAND_COUNT
+    destinationBase += GAIN_SLOT_COUNT * SUBBAND_COUNT
     lastGain = nextGain
     cursor++
     if (destinationBase >= scaleCursor) break

@@ -4,7 +4,15 @@ import {
   selectJointStereoRatios,
 } from '../codec/analysis/stereo.js'
 import { JointStereoHistory, JointStereoWork } from '../codec/state/stereo.js'
-import { applyJointStereoConversion } from '../codec/signal/stereo.js'
+import {
+  applyDecoderJointStereoMix,
+  applyJointStereoConversion,
+} from '../codec/signal/stereo.js'
+import {
+  FRAME_SAMPLES,
+  RESIDUAL_DELAY_SAMPLES,
+  SUBBAND_COUNT,
+} from '../codec/core/constants.js'
 
 /**
  * Test helper for layers.
@@ -130,5 +138,51 @@ describe('ATRAC3 layered joint stereo', () => {
     applyJointStereoConversion(state, signal)
     expect(signal[0].spectrum.every(Number.isFinite)).toBe(true)
     expect(signal[0].spectrum.some((value) => value !== 2)).toBe(true)
+  })
+
+  it('crossfades decoder joint-stereo transitions on samples 0..7 rather than double-mixing 248..255', () => {
+    const channels = [
+      {
+        synthesisBuffer: new Float32Array(
+          RESIDUAL_DELAY_SAMPLES + FRAME_SAMPLES
+        ),
+      },
+      {
+        synthesisBuffer: new Float32Array(
+          RESIDUAL_DELAY_SAMPLES + FRAME_SAMPLES
+        ),
+      },
+    ]
+    for (let sample = 0; sample < 256; sample++) {
+      const idx = RESIDUAL_DELAY_SAMPLES + sample * SUBBAND_COUNT
+      channels[0].synthesisBuffer[idx] = 1
+      channels[1].synthesisBuffer[idx] = 0
+    }
+    const mix = {
+      previousGains: new Float32Array([0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5]),
+      gains: new Float32Array([0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5]),
+      previousPairs: new Float32Array([1, 1, 1, 1, 1, 1, 1, 1]),
+      pairs: new Float32Array([2, 2, 1, 1, 1, 1, 1, 1]),
+      transitions: new Uint8Array([1, 0, 0, 0]),
+    }
+    applyDecoderJointStereoMix(channels, mix)
+    // Sample 0 starts at previousPair (1 * 0.5 = 0.5), sample 7 is 7/8 toward 2*0.5=1.0 (0.9375),
+    // and samples 8..255 (including 248..255) stay steadily at 1.0 (never double-mixed!).
+    expect(channels[0].synthesisBuffer[RESIDUAL_DELAY_SAMPLES]).toBeCloseTo(
+      0.5,
+      6
+    )
+    expect(
+      channels[0].synthesisBuffer[RESIDUAL_DELAY_SAMPLES + 7 * SUBBAND_COUNT]
+    ).toBeCloseTo(0.9375, 6)
+    expect(
+      channels[0].synthesisBuffer[RESIDUAL_DELAY_SAMPLES + 8 * SUBBAND_COUNT]
+    ).toBeCloseTo(1, 6)
+    expect(
+      channels[0].synthesisBuffer[RESIDUAL_DELAY_SAMPLES + 248 * SUBBAND_COUNT]
+    ).toBeCloseTo(1, 6)
+    expect(
+      channels[0].synthesisBuffer[RESIDUAL_DELAY_SAMPLES + 255 * SUBBAND_COUNT]
+    ).toBeCloseTo(1, 6)
   })
 })

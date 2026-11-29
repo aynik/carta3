@@ -4,6 +4,8 @@ import {
   FRAME_SAMPLES,
   HALF_BITS,
   INTERPOLATION_STEP_BITS,
+  RESIDUAL_DELAY_SAMPLES,
+  SUBBAND_COUNT,
   UNITY_BITS,
 } from '../core/constants.js'
 import {
@@ -172,7 +174,9 @@ export function prepareDecoderJointStereoMix(header, mix) {
     mix.pairs[scale] = currentPairFirst
     mix.pairs[scale + 1] = currentPairSecond
     mix.transitions[band] =
-      currentGain !== previousGain || previousPairFirst !== currentPairFirst
+      currentGain !== previousGain ||
+      previousPairFirst !== currentPairFirst ||
+      previousPairSecond !== currentPairSecond
         ? 1
         : 0
   }
@@ -211,7 +215,8 @@ export function applyDecoderJointStereoMix(channels, mix) {
       )
       mixRow = -8
       while (mixRow < 0) {
-        const mixIndex = FRAME_SAMPLES + 138 + band + mixRow * 4
+        const mixIndex =
+          RESIDUAL_DELAY_SAMPLES + 8 * SUBBAND_COUNT + band + mixRow * 4
         const interpolation = Math.fround(mixRow)
         const firstInput = firstWork[mixIndex]
         const firstWeight = float32Add(

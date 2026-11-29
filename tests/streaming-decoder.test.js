@@ -270,7 +270,7 @@ describe('ATRAC3 staged streaming decoder', () => {
   it.each([
     [132, 'bbe1715cf4fc0b106ee98be961dd6731d68ffd76e4ccbede001864e87be118a4'],
     [105, '4ff1d4dae9603c21c8bf04121f7577f1cebd583ab2ac3ae0bed52cad022a0bec'],
-    [66, 'dfd5927dfbfa04670c03cabc43bcaa564fe5b98ab3d2ff2ab191c4dfbb95f105'],
+    [66, '88a072d3f4148e43a463d7c13ce634baa8a75bbe160f9b305efe95f1fb8feac8'],
   ])(
     'matches the %i kbps decoded WAVE timeline reference',
     (bitrateKbps, expectedHash) => {
