@@ -98,4 +98,46 @@ describe('ATRAC3 multitone lowering', () => {
     ).toBe(0)
     expect(block.toneEntryIndex).toBe(0)
   })
+
+  it('does not publish an empty tone region or leak group bits when budget cannot fit a component', () => {
+    const block = new EncoderChannelBlock()
+    const original = new Int32Array(256)
+    const transformed = new Int32Array(256)
+    transformed[0] = 63
+    // Header (3 + 6 = 9) + group (12) = 21 fits, but adding 36-bit tone (57) exceeds budget 40.
+    expect(
+      extractMultitone(
+        40,
+        64,
+        3,
+        0,
+        TONE_POLICY_THRESHOLD,
+        original,
+        transformed,
+        new Float32Array(1024).fill(100),
+        block
+      )
+    ).toBe(0)
+    expect(block.toneEntryIndex).toBe(0)
+    expect(block.toneCount).toBe(0)
+
+    // Budget 80 fits group 0 + 1 tone (57) and group 1 header (+12=69) but NOT a 2nd tone (+36=105).
+    transformed[64] = 63
+    const bits = extractMultitone(
+      80,
+      128,
+      3,
+      0,
+      TONE_POLICY_THRESHOLD,
+      original,
+      transformed,
+      new Float32Array(1024).fill(100),
+      block
+    )
+    expect(bits).toBe(57)
+    expect(block.toneEntryIndex).toBe(1)
+    expect(block.toneCount).toBe(1)
+    expect(block.toneEntries[0].groupFlags[0]).toBe(1)
+    expect(block.toneEntries[0].groupFlags[1]).toBe(0)
+  })
 })

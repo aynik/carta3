@@ -7,7 +7,6 @@ import {
   quantizeSpectralValue,
 } from '../quantization/spectrum.js'
 import {
-  SPECTRAL_SCALE_FACTORS,
   TONE_SIDE_BITS_BY_MODE,
   WORD_LENGTH_QUANTIZER_LEVELS,
 } from '../core/tables.js'
@@ -23,20 +22,7 @@ import {
   TONE_WORD_LENGTH,
   FRAME_SAMPLES,
 } from '../core/constants.js'
-import { absoluteMaximum } from '../utils.js'
-
-/**
- * Select the first tone scale factor strictly above a magnitude.
- *
- * @param {number} value
- * @returns {number}
- */
-function toneScaleFactorIndex(value) {
-  const magnitude = value < 0 ? -value : value
-  let index = 0
-  while (index <= 62 && SPECTRAL_SCALE_FACTORS[index] <= magnitude) index++
-  return index
-}
+import { absoluteMaximum, float32Multiply } from '../utils.js'
 
 /**
  * Quantize and exactly Huffman-price one tone candidate.
@@ -54,7 +40,7 @@ function quantizeTone(spectrum, scanIndex) {
     tone.start,
     tone.start + coefficientCount
   )
-  tone.scaleFactorIndex = toneScaleFactorIndex(maximum)
+  tone.scaleFactorIndex = scaleFactorIndexForAbs(maximum)
   const scale = spectralScaleForIndex(tone.scaleFactorIndex)
   const steps = WORD_LENGTH_QUANTIZER_LEVELS[TONE_WORD_LENGTH]
   for (let offset = 0; offset < coefficientCount; offset++) {
@@ -82,38 +68,42 @@ function quantizeTone(spectrum, scanIndex) {
 function subtractTone(lowering, residual) {
   const tone = lowering.tone
   const steps = WORD_LENGTH_QUANTIZER_LEVELS[tone.wordLength]
-  const factor = spectralScaleForIndex(tone.scaleFactorIndex) / (steps + 0.5)
+  const factor = Math.fround(
+    spectralScaleForIndex(tone.scaleFactorIndex) / (steps + 0.5)
+  )
   for (let offset = 0; offset < TONE_DESCRIPTOR + 1; offset++) {
     const index = tone.start + offset
     if (index < FRAME_SAMPLES) {
       residual[index] = Math.fround(
-        residual[index] - factor * tone.coefficients[offset]
+        residual[index] - float32Multiply(tone.coefficients[offset], factor)
       )
     }
   }
 }
 
 /**
- * Count structurally admissible tone candidates without mutation.
+ * Return whether at least one structurally admissible tone candidate exists.
  *
  * @param {ArrayLike<number>} scaleFactors
  * @param {number} count
  * @param {number} threshold
  * @param {number} existingToneCount
- * @returns {number}
+ * @param {number} maxGroups
+ * @returns {boolean}
  */
-function preflight(scaleFactors, count, threshold, existingToneCount) {
-  const blockCounts = new Int32Array(16)
-  let candidates = 0
-  for (let scan = 0; scan < count; scan++) {
-    const block = scan >> 4
-    if (scaleFactors[scan] <= threshold + 32) continue
-    if (blockCounts[block] > 6) continue
-    if (candidates + existingToneCount > TONE_POOL_MAX_INDEX) continue
-    blockCounts[block]++
-    candidates++
+function hasCandidate(
+  scaleFactors,
+  count,
+  threshold,
+  existingToneCount,
+  maxGroups
+) {
+  if (existingToneCount > TONE_POOL_MAX_INDEX) return false
+  const limit = Math.min(count, maxGroups << 6)
+  for (let scan = 0; scan < limit; scan++) {
+    if (scaleFactors[scan] > threshold + 32) return true
   }
-  return candidates
+  return false
 }
 
 /**
@@ -178,21 +168,31 @@ export function extractMultitone(
   if (policy !== TONE_POLICY_THRESHOLD) {
     throw new RangeError('Unknown ATRAC3 tone acceptance policy')
   }
-  const candidates = preflight(
-    transformedScaleFactors,
-    scaleFactorCount,
-    threshold,
-    block.toneCount
-  )
-  if (candidates <= 0) return 0
+  const maxGroups = Math.min(entrySideBits, 4)
+  if (
+    !hasCandidate(
+      transformedScaleFactors,
+      scaleFactorCount,
+      threshold,
+      block.toneCount,
+      maxGroups
+    )
+  ) {
+    return 0
+  }
   let bits = entrySideBits + TONE_ENTRY_HEADER_BITS
   if (bits > budget || block.toneEntryIndex < 0 || block.toneEntryIndex >= 31) {
     return 0
   }
-  const entrySlot = block.toneEntryIndex++
   const entry = createToneRegionEntry()
+  const tableIndex =
+    entry.huffmanTableBaseIndex + entry.huffmanTableSetIndex * 8
+  const componentReserve =
+    TONE_SIDE_BITS_BY_MODE[tableIndex] * 4 + TONE_COMPONENT_SIDE_BITS
+  const scanLimit = Math.min(scaleFactorCount, maxGroups << 6)
+  let admitted = 0
 
-  for (let scan = 0; scan < scaleFactorCount; scan++) {
+  for (let scan = 0; scan < scanLimit; scan++) {
     const listBlock = scan >> 4
     const group = listBlock >> 2
     if (transformedScaleFactors[scan] <= threshold + 32) continue
@@ -204,15 +204,9 @@ export function extractMultitone(
     }
     const activatesGroup = entry.groupFlags[group] !== 1
     const bitsAfterGroup = bits + (activatesGroup ? TONE_GROUP_LIST_BITS : 0)
-    if (bitsAfterGroup > budget) continue
+    if (bitsAfterGroup + componentReserve > budget) continue
     if (activatesGroup) entry.groupFlags[group] = 1
     bits = bitsAfterGroup
-
-    const tableIndex =
-      entry.huffmanTableBaseIndex + entry.huffmanTableSetIndex * 8
-    const componentReserve =
-      TONE_SIDE_BITS_BY_MODE[tableIndex] * 4 + TONE_COMPONENT_SIDE_BITS
-    if (bits + componentReserve > budget) continue
 
     const lowering = quantizeTone(residual, scan)
     const toneIndex = block.toneCount++
@@ -220,6 +214,7 @@ export function extractMultitone(
     entry.lists[listBlock][listIndex] = toneIndex
     block.tonePool[toneIndex] = lowering.tone
     bits += lowering.exactBits
+    admitted++
     subtractTone(lowering, residual)
 
     const coefficientStart = scan * 4
@@ -230,6 +225,7 @@ export function extractMultitone(
     transformedScaleFactors[scan] += residualIndex - originalIndex
     originalScaleFactors[scan] = residualIndex
   }
-  block.toneEntries[entrySlot] = entry
+  if (admitted === 0) return 0
+  block.toneEntries[block.toneEntryIndex++] = entry
   return bits
 }
