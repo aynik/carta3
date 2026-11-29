@@ -89,8 +89,6 @@ export const ALLOCATION_RESIDUAL_SPECTRUM_COUNT = 0x400
 
 /** Gain-control syntax and interpolation geometry. */
 export const GAIN_SLOT_COUNT = 7
-/** Gain level default. */
-export const GAIN_LEVEL_DEFAULT = 7
 /** Gain level max. */
 export const GAIN_LEVEL_MAX = 0x0f
 /** Gain location max. */
@@ -119,7 +117,7 @@ export const BAND_PART_FLOATS = 256
 /** Band stride floats. */
 export const BAND_STRIDE_FLOATS = 768
 /** Qmf taps. */
-export const QMF_TAPS = 48
+const QMF_TAPS = 48
 /** Bands emitted by one configurable QMF stage. */
 export const QMF_BANDS = 2
 /** First sample inspected by configurable QMF analysis. */
@@ -133,7 +131,7 @@ export const QMF_ANALYSIS_MODULATION_SCALE = 1
 /** Persistent samples preceding one configurable QMF analysis input. */
 export const QMF_ANALYSIS_DELAY_SAMPLES = QMF_TAPS - QMF_BANDS
 /** Delay lines maintained by the four-band QMF analysis cascade. */
-export const QMF_ANALYSIS_DELAY_LINES = 3
+const QMF_ANALYSIS_DELAY_LINES = 3
 /** Complete persistent state of the four-band QMF analysis cascade. */
 export const QMF_ANALYSIS_HISTORY_FLOATS =
   QMF_ANALYSIS_DELAY_LINES * QMF_ANALYSIS_DELAY_SAMPLES
@@ -308,7 +306,7 @@ export const TONE_TABLE_SET = 1
 /** Gain-analysis candidate geometry. */
 export const ATTACK_CANDIDATE_COUNT = 32
 /** Release candidate count. */
-export const RELEASE_CANDIDATE_COUNT = 8
+const RELEASE_CANDIDATE_COUNT = 8
 /** Gain candidate count. */
 export const GAIN_CANDIDATE_COUNT =
   ATTACK_CANDIDATE_COUNT + RELEASE_CANDIDATE_COUNT

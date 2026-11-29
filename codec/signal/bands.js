@@ -28,7 +28,7 @@ import {
   ROOT_HISTORY_OFFSET,
   SUBBAND_COUNT,
 } from '../core/constants.js'
-import { SYNTHESIS_QMF_CURVE, TWO_PI } from '../core/tables.js'
+import { SYNTHESIS_QMF_CURVE, SYNTHESIS_QMF_LEAD_TAP } from '../core/tables.js'
 import { analyzeQmf } from './qmf.js'
 
 /**
@@ -247,7 +247,7 @@ export function analyzeLayeredQmfChannel(pcm, spectrum, history, qmfScratch) {
  */
 export function synthesizeQmfChannel(channel) {
   const work = channel.synthesisBuffer
-  const twoPi = Number(TWO_PI)
+  const leadTap = Number(SYNTHESIS_QMF_LEAD_TAP)
   for (let frameOffset = 0; frameOffset < FRAME_SAMPLES; frameOffset += 4) {
     let evenDifference =
       Number(work[frameOffset + QMF_SYNTHESIS_HISTORY_FLOATS]) -
@@ -261,22 +261,23 @@ export function synthesizeQmfChannel(channel) {
     work[frameOffset + QMF_SYNTHESIS_HISTORY_FLOATS] =
       Math.fround(evenDifference)
     evenDifference +=
-      Number(work[frameOffset + LAYERED_QMF_SYNTHESIS_CARRY_OFFSET]) * twoPi
+      Number(work[frameOffset + LAYERED_QMF_SYNTHESIS_CARRY_OFFSET]) * leadTap
     let oddDifference =
       Number(work[frameOffset + QMF_SYNTHESIS_HISTORY_FLOATS + 3]) -
       Number(work[frameOffset + QMF_SYNTHESIS_HISTORY_FLOATS + 2])
     work[frameOffset + QMF_SYNTHESIS_HISTORY_FLOATS + 3] = Math.fround(oddSum)
     work[frameOffset + QMF_SYNTHESIS_HISTORY_FLOATS + 1] = Math.fround(evenSum)
     evenSum =
-      evenSum * twoPi +
+      evenSum * leadTap +
       Number(work[frameOffset + LAYERED_QMF_SYNTHESIS_CARRY_OFFSET + 1])
     oddSum =
-      oddSum * twoPi +
+      oddSum * leadTap +
       Number(work[frameOffset + LAYERED_QMF_SYNTHESIS_CARRY_OFFSET + 3])
     work[frameOffset + QMF_SYNTHESIS_HISTORY_FLOATS + 2] =
       Math.fround(oddDifference)
     oddDifference +=
-      Number(work[frameOffset + LAYERED_QMF_SYNTHESIS_CARRY_OFFSET + 2]) * twoPi
+      Number(work[frameOffset + LAYERED_QMF_SYNTHESIS_CARRY_OFFSET + 2]) *
+      leadTap
 
     let historyOffset = frameOffset + LAYERED_QMF_SYNTHESIS_CURSOR_OFFSET
     for (let tap = LAYERED_QMF_SYNTHESIS_LAST_TAP; tap >= 0; tap--) {
@@ -299,18 +300,18 @@ export function synthesizeQmfChannel(channel) {
     work[frameOffset + LAYERED_QMF_SYNTHESIS_CARRY_OFFSET + 2] = Math.fround(
       evenSum - oddSum
     )
-    let lane2 = evenSum - oddSum + Number(work[frameOffset + 2]) * twoPi
+    let lane2 = evenSum - oddSum + Number(work[frameOffset + 2]) * leadTap
     work[frameOffset + LAYERED_QMF_SYNTHESIS_CARRY_OFFSET + 1] = Math.fround(
       evenDifference + oddDifference
     )
     let lane1 =
-      (evenDifference + oddDifference) * twoPi + Number(work[frameOffset + 1])
+      (evenDifference + oddDifference) * leadTap + Number(work[frameOffset + 1])
     let lane0 =
-      Number(work[frameOffset]) * twoPi + evenDifference - oddDifference
+      Number(work[frameOffset]) * leadTap + evenDifference - oddDifference
     work[frameOffset + LAYERED_QMF_SYNTHESIS_CARRY_OFFSET] = Math.fround(
       evenDifference - oddDifference
     )
-    let lane3 = (oddSum + evenSum) * twoPi + Number(work[frameOffset + 3])
+    let lane3 = (oddSum + evenSum) * leadTap + Number(work[frameOffset + 3])
     work[frameOffset + LAYERED_QMF_SYNTHESIS_CARRY_OFFSET + 3] = Math.fround(
       oddSum + evenSum
     )
