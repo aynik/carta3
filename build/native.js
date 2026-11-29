@@ -1270,6 +1270,12 @@ function recordArrayField(name, type) {
   else if (arrayFields.get(name) !== type) arrayFields.set(name, null)
 }
 
+/** Record a matrix row type only when its explicit initializers agree. */
+function recordMatrixField(name, type) {
+  if (!matrixFields.has(name)) matrixFields.set(name, type)
+  else if (matrixFields.get(name) !== type) matrixFields.set(name, null)
+}
+
 /**
  * Translate a documented numeric type without guessing an array representation.
  *
@@ -1533,14 +1539,16 @@ function collectNumericFields(directory) {
             },
             ObjectProperty(p) {
               if (!p.parentPath.isObjectExpression()) return
-              const row = rowType(p.node.value, p.scope)
-              if (row && t.isIdentifier(p.node.key))
-                matrixFields.set(p.node.key.name, row)
-              if (t.isIdentifier(p.node.key))
+              if (t.isIdentifier(p.node.key)) {
+                recordMatrixField(
+                  p.node.key.name,
+                  rowType(p.node.value, p.scope)
+                )
                 recordArrayField(
                   p.node.key.name,
                   arrayType(p.node.value, p.scope)
                 )
+              }
               if (
                 t.isIdentifier(p.node.key) &&
                 numericShape(p.node.value, p.scope) === 'array'
@@ -1584,8 +1592,10 @@ function collectNumericFields(directory) {
                 p.node.left.property.name,
                 arrayType(p.node.right, p.scope)
               )
-              const row = rowType(p.node.right, p.scope)
-              if (row) matrixFields.set(p.node.left.property.name, row)
+              recordMatrixField(
+                p.node.left.property.name,
+                rowType(p.node.right, p.scope)
+              )
               const shape = numericShape(p.node.right, p.scope)
               if (shape === 'array')
                 numericArrayFields.add(p.node.left.property.name)
