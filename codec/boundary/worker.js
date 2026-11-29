@@ -1,10 +1,6 @@
 /** Carta3 Audio Codec - Browser worker for complete WAVE jobs. */
 
-import {
-  FRAME_SAMPLES,
-  STREAM_PRIMING_SAMPLES,
-  WAVE_HEADER_BYTES,
-} from '../core/constants.js'
+import { FRAME_SAMPLES, STREAM_PRIMING_SAMPLES } from '../core/constants.js'
 import { resolveProfile } from '../core/profiles.js'
 import { PROFILE_ROWS } from '../core/tables.js'
 import {
@@ -62,12 +58,14 @@ self.onmessage = async ({ data }) => {
         encodedFrames.push(frame)
       }
       encodedFrames.push(...encoder.finish())
+      const primingSampleCount =
+        options.primingSampleCount ?? STREAM_PRIMING_SAMPLES
       const waveBlob = new Blob(
         [
           createWaveHeader(
             profile,
             encodedFrames.length * profile.bytesPerFrame,
-            STREAM_PRIMING_SAMPLES,
+            primingSampleCount,
             encoder.sampleCount
           ),
           ...encodedFrames,
@@ -80,23 +78,23 @@ self.onmessage = async ({ data }) => {
           bitrateKbps: profile.bitrateKbps,
           channels: profile.channels,
           sampleRate: profile.sampleRate,
-          frameCount:
-            (waveBlob.size - WAVE_HEADER_BYTES) / profile.bytesPerFrame,
+          frameCount: encodedFrames.length,
           sampleCount: encoder.sampleCount,
         },
       }
     } else if (type === 'decode') {
       const wave = await asBytes(data.wave)
       const parsed = parseWave(wave)
+      const primingSampleCount =
+        parsed.fact?.primingSampleCount ?? STREAM_PRIMING_SAMPLES
       const sampleCount =
         parsed.fact?.sampleCount ??
-        Math.max(0, parsed.frameCount * FRAME_SAMPLES - STREAM_PRIMING_SAMPLES)
+        Math.max(0, parsed.frameCount * FRAME_SAMPLES - primingSampleCount)
       const pcmParts = [createPcmWaveHeader({ sampleCount })]
       const decoder = createWaveStreamingDecoder({
         bitrateKbps: parsed.profile.bitrateKbps,
         sampleCount,
-        primingSampleCount:
-          parsed.fact?.primingSampleCount ?? STREAM_PRIMING_SAMPLES,
+        primingSampleCount,
       })
       for (const frame of parsed.frames()) {
         const chunk = decoder.write(frame)

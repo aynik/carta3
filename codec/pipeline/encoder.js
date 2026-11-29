@@ -58,6 +58,23 @@ export function validateFrame() {
 }
 
 /**
+ * Validate a stereo PCM frame and scale it into pool-owned codec-domain storage.
+ *
+ * @param {object} context Pipeline ownership context.
+ * @returns {Function} Reusable validation and scaling stage.
+ */
+function validateAndScaleFrame(context) {
+  const codecFrame = context.bufferPool.encoder.frame.pcmChannels
+  const validate = validateFrame()
+  return (channels) => {
+    validate(channels)
+    return {
+      channels: scalePcmFrame(channels, codecFrame),
+    }
+  }
+}
+
+/**
  * Detach pool-owned packed bytes only after successful state publication.
  *
  * @returns {Function} Output detachment.
@@ -69,17 +86,15 @@ export function detachOutput() {
 /**
  * Compose one persistent encoder accepting normalized Web Audio PCM.
  *
- * The adapter reuses one codec-domain frame for the lifetime of the closure.
- *
  * @param {object} [options] Profile options for 66, 105, or 132 kbps.
  * @param {BufferPool} [bufferPool] Reusable persistent and scratch storage.
  * @returns {Function} One-frame stereo encoder.
  */
 export function encode(options = {}, bufferPool = new BufferPool()) {
   const context = createEncoderContext(options, bufferPool)
-  const encodeFrame = pipe(
+  return pipe(
     context,
-    validateFrame,
+    validateAndScaleFrame,
     beginEncoderFrame,
     analyze,
     allocate,
@@ -88,13 +103,4 @@ export function encode(options = {}, bufferPool = new BufferPool()) {
     commitEncoderFrame,
     detachOutput
   )
-  const codecFrame = [
-    new Float32Array(FRAME_SAMPLES),
-    new Float32Array(FRAME_SAMPLES),
-  ]
-  const validateInput = validateFrame()
-  return (channels) => {
-    validateInput(channels)
-    return encodeFrame(scalePcmFrame(channels, codecFrame))
-  }
 }

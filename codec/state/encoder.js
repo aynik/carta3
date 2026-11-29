@@ -464,76 +464,224 @@ export class MdctScratch {
 
 /** Committed cross-frame encoder histories for every maintained profile. */
 export class EncoderState {
-  /** Allocate neutral layered and independent encoder histories. */
+  /** Prepare lazy mode-specific encoder histories. */
   constructor() {
-    this.jointStereoHistory = new JointStereoHistory()
-    this.layeredHistories = Array.from(
-      { length: MAX_CHANNELS },
-      () => new LayerHistory()
-    )
-    this.independentChannels = Array.from(
-      { length: MAX_CHANNELS },
-      () => new IndependentChannelHistory()
-    )
+    this._jointStereoHistory = null
+    this._layeredHistories = null
+    this._independentChannels = null
+  }
+
+  /** @returns {JointStereoHistory} Layered joint-stereo history. */
+  get jointStereoHistory() {
+    if (this._jointStereoHistory === null) {
+      this._jointStereoHistory = new JointStereoHistory()
+    }
+    return this._jointStereoHistory
+  }
+
+  /** @returns {LayerHistory[]} Layered channel histories. */
+  get layeredHistories() {
+    if (this._layeredHistories === null) {
+      this._layeredHistories = Array.from(
+        { length: MAX_CHANNELS },
+        () => new LayerHistory()
+      )
+    }
+    return this._layeredHistories
+  }
+
+  /** @returns {IndependentChannelHistory[]} Independent 132 kbps channel histories. */
+  get independentChannels() {
+    if (this._independentChannels === null) {
+      this._independentChannels = Array.from(
+        { length: MAX_CHANNELS },
+        () => new IndependentChannelHistory()
+      )
+    }
+    return this._independentChannels
   }
 }
 
 /** Detached frame transaction and named values carried between stages. */
 export class EncoderFrameState {
-  /** Allocate stable transaction storage shared by explicit frame stages. */
+  /** Allocate shared transaction buffers and defer mode-specific owners. */
   constructor() {
-    this.jointStereoWork = new JointStereoWork()
-    this.layeredWork = Array.from(
+    this.pcmChannels = Array.from(
       { length: MAX_CHANNELS },
-      () => new LayerWork()
+      () => new Float32Array(FRAME_SAMPLES)
     )
-    this.analysisWork = Array.from(
-      { length: MAX_CHANNELS },
-      () => new Float32Array(ANALYSIS_WORK_FLOATS)
-    )
-    this.channelBlocks = Array.from(
-      { length: MAX_CHANNELS },
-      () => new EncoderChannelBlock()
-    )
-    this.soundUnitCandidates = Array.from(
-      { length: MAX_CHANNELS },
-      () => new EncoderChannelBlock()
-    )
-    this.layeredAllocations = Array.from(
-      { length: MAX_CHANNELS },
-      () => new Int32Array(ALLOCATION_WORK_WORDS)
-    )
-    this.layerWords = Array.from(
-      { length: MAX_CHANNELS },
-      () => new Uint32Array(LAYER_WORDS)
-    )
-    this.layeredSymbols = Array.from(
-      { length: MAX_CHANNELS },
-      () => new Int32Array(FRAME_SAMPLES)
-    )
-    this.spectra = Array.from(
-      { length: MAX_CHANNELS },
-      () => new Float32Array(SPECTRUM_WORK_FLOATS)
-    )
-    this.analyzedSpectra = this.spectra.map((buffer) =>
-      buffer.subarray(0, FRAME_SAMPLES)
-    )
-    this.referenceSpectra = this.spectra.map((buffer) =>
-      buffer.subarray(FRAME_SAMPLES, FRAME_SAMPLES * 2)
-    )
-    this.preparedMdctWindows = Array.from(
-      { length: MAX_CHANNELS },
-      () => new Float32Array(SUBBAND_COUNT * GAIN_SCALE_SAMPLES)
-    )
-    this.preparedReferenceWindows = Array.from(
-      { length: MAX_CHANNELS },
-      () => new Float32Array(SUBBAND_COUNT * GAIN_SCALE_SAMPLES)
-    )
-    this.selectedSoundUnitBits = new Int32Array(MAX_CHANNELS)
-    this.referenceTransformNeeded = new Uint8Array(MAX_CHANNELS)
     this.packedBytes = new Uint8Array(
       MAX_CODED_FRAME_BYTES + BITSTREAM_PADDING_BYTES
     )
+    this._jointStereoWork = null
+    this._layeredWork = null
+    this._layeredAllocations = null
+    this._layerWords = null
+    this._layeredSymbols = null
+    this._analysisWork = null
+    this._channelBlocks = null
+    this._soundUnitCandidates = null
+    this._spectra = null
+    this._analyzedSpectra = null
+    this._referenceSpectra = null
+    this._preparedMdctWindows = null
+    this._preparedReferenceWindows = null
+    this._selectedSoundUnitBits = null
+    this._referenceTransformNeeded = null
+  }
+
+  /** @returns {JointStereoWork} Layered joint-stereo frame work. */
+  get jointStereoWork() {
+    if (this._jointStereoWork === null) {
+      this._jointStereoWork = new JointStereoWork()
+    }
+    return this._jointStereoWork
+  }
+
+  /** @returns {LayerWork[]} Layered channel frame work. */
+  get layeredWork() {
+    if (this._layeredWork === null) {
+      this._layeredWork = Array.from(
+        { length: MAX_CHANNELS },
+        () => new LayerWork()
+      )
+    }
+    return this._layeredWork
+  }
+
+  /** @returns {Int32Array[]} Layered allocation work words. */
+  get layeredAllocations() {
+    if (this._layeredAllocations === null) {
+      this._layeredAllocations = Array.from(
+        { length: MAX_CHANNELS },
+        () => new Int32Array(ALLOCATION_WORK_WORDS)
+      )
+    }
+    return this._layeredAllocations
+  }
+
+  /** @returns {Uint32Array[]} Layered word-marshaling scratch. */
+  get layerWords() {
+    if (this._layerWords === null) {
+      this._layerWords = Array.from(
+        { length: MAX_CHANNELS },
+        () => new Uint32Array(LAYER_WORDS)
+      )
+    }
+    return this._layerWords
+  }
+
+  /** @returns {Int32Array[]} Layered quantized symbol buffers. */
+  get layeredSymbols() {
+    if (this._layeredSymbols === null) {
+      this._layeredSymbols = Array.from(
+        { length: MAX_CHANNELS },
+        () => new Int32Array(FRAME_SAMPLES)
+      )
+    }
+    return this._layeredSymbols
+  }
+
+  /** @returns {Float32Array[]} Independent channel analysis buffers. */
+  get analysisWork() {
+    if (this._analysisWork === null) {
+      this._analysisWork = Array.from(
+        { length: MAX_CHANNELS },
+        () => new Float32Array(ANALYSIS_WORK_FLOATS)
+      )
+    }
+    return this._analysisWork
+  }
+
+  /** @returns {EncoderChannelBlock[]} Independent channel syntax blocks. */
+  get channelBlocks() {
+    if (this._channelBlocks === null) {
+      this._channelBlocks = Array.from(
+        { length: MAX_CHANNELS },
+        () => new EncoderChannelBlock()
+      )
+    }
+    return this._channelBlocks
+  }
+
+  /** @returns {EncoderChannelBlock[]} Independent candidate syntax blocks. */
+  get soundUnitCandidates() {
+    if (this._soundUnitCandidates === null) {
+      this._soundUnitCandidates = Array.from(
+        { length: MAX_CHANNELS },
+        () => new EncoderChannelBlock()
+      )
+    }
+    return this._soundUnitCandidates
+  }
+
+  /** @returns {Float32Array[]} Independent analyzed/reference spectrum storage. */
+  get spectra() {
+    if (this._spectra === null) {
+      this._spectra = Array.from(
+        { length: MAX_CHANNELS },
+        () => new Float32Array(SPECTRUM_WORK_FLOATS)
+      )
+    }
+    return this._spectra
+  }
+
+  /** @returns {Float32Array[]} Views onto independent analyzed spectra. */
+  get analyzedSpectra() {
+    if (this._analyzedSpectra === null) {
+      this._analyzedSpectra = this.spectra.map((buffer) =>
+        buffer.subarray(0, FRAME_SAMPLES)
+      )
+    }
+    return this._analyzedSpectra
+  }
+
+  /** @returns {Float32Array[]} Views onto independent reference spectra. */
+  get referenceSpectra() {
+    if (this._referenceSpectra === null) {
+      this._referenceSpectra = this.spectra.map((buffer) =>
+        buffer.subarray(FRAME_SAMPLES, FRAME_SAMPLES * 2)
+      )
+    }
+    return this._referenceSpectra
+  }
+
+  /** @returns {Float32Array[]} Independent gain-adjusted MDCT windows. */
+  get preparedMdctWindows() {
+    if (this._preparedMdctWindows === null) {
+      this._preparedMdctWindows = Array.from(
+        { length: MAX_CHANNELS },
+        () => new Float32Array(SUBBAND_COUNT * GAIN_SCALE_SAMPLES)
+      )
+    }
+    return this._preparedMdctWindows
+  }
+
+  /** @returns {Float32Array[]} Independent unscaled reference MDCT windows. */
+  get preparedReferenceWindows() {
+    if (this._preparedReferenceWindows === null) {
+      this._preparedReferenceWindows = Array.from(
+        { length: MAX_CHANNELS },
+        () => new Float32Array(SUBBAND_COUNT * GAIN_SCALE_SAMPLES)
+      )
+    }
+    return this._preparedReferenceWindows
+  }
+
+  /** @returns {Int32Array} Selected independent sound-unit bit counts. */
+  get selectedSoundUnitBits() {
+    if (this._selectedSoundUnitBits === null) {
+      this._selectedSoundUnitBits = new Int32Array(MAX_CHANNELS)
+    }
+    return this._selectedSoundUnitBits
+  }
+
+  /** @returns {Uint8Array} Per-channel reference-transform flags. */
+  get referenceTransformNeeded() {
+    if (this._referenceTransformNeeded === null) {
+      this._referenceTransformNeeded = new Uint8Array(MAX_CHANNELS)
+    }
+    return this._referenceTransformNeeded
   }
 }
 

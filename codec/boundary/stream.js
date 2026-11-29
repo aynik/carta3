@@ -5,6 +5,7 @@ import {
   FRAME_SAMPLES,
   STREAM_PRIMING_SAMPLES,
 } from '../core/constants.js'
+import { resolveProfile } from '../core/profiles.js'
 import { decode } from '../pipeline/decoder.js'
 import { encode } from '../pipeline/encoder.js'
 import { createWave, parseWave } from './container.js'
@@ -55,9 +56,13 @@ export class WaveStreamingEncoder {
    * Create a timeline adapter around one persistent frame encoder.
    *
    * @param {object} [options] Maintained profile options.
+   * @param {BufferPool} [bufferPool] Optional reusable codec pool.
    */
-  constructor(options = {}) {
-    this.encodeFrame = encode(options)
+  constructor(options = {}, bufferPool) {
+    this.profile = resolveProfile(options)
+    if (!this.profile)
+      throw new RangeError('Unsupported ATRAC3 encoder profile')
+    this.encodeFrame = encode(options, bufferPool)
     this.primingFrame = createStereoFrame()
     this.pcmFrame = createStereoFrame()
     this.primingFill = 0
@@ -177,9 +182,11 @@ export class WaveStreamingDecoder {
    * Create a frame decoder with WAVE alignment and sample-count trimming.
    *
    * @param {object} [options] Profile and fact-timeline options.
+   * @param {BufferPool} [bufferPool] Optional reusable codec pool.
    */
-  constructor(options = {}) {
-    this.decodeFrame = decode(options)
+  constructor(options = {}, bufferPool) {
+    this.decodeFrame = decode(options, bufferPool)
+    this.emptyChunk = emptyStereoChunk()
     this.skipSamples = options.primingSampleCount ?? STREAM_PRIMING_SAMPLES
     this.sampleCount = options.sampleCount ?? Number.POSITIVE_INFINITY
     this.timelinePosition = 0
@@ -202,7 +209,7 @@ export class WaveStreamingDecoder {
     const remaining = this.sampleCount - this.emittedSamples
     const count = Math.max(0, Math.min(available, remaining))
     this.timelinePosition += FRAME_SAMPLES
-    if (count === 0) return emptyStereoChunk()
+    if (count === 0) return this.emptyChunk
     this.emittedSamples += count
     return decoded.map((channel) => channel.slice(start, start + count))
   }
@@ -230,20 +237,22 @@ export class WaveStreamingDecoder {
  * Create a streaming encoder for arbitrary planar PCM chunk boundaries.
  *
  * @param {object} [options] Maintained profile options.
+ * @param {BufferPool} [bufferPool] Optional reusable codec pool.
  * @returns {WaveStreamingEncoder} Persistent WAVE timeline adapter.
  */
-export function createWaveStreamingEncoder(options) {
-  return new WaveStreamingEncoder(options)
+export function createWaveStreamingEncoder(options, bufferPool) {
+  return new WaveStreamingEncoder(options, bufferPool)
 }
 
 /**
  * Create a streaming decoder that applies WAVE timeline trimming.
  *
- * @param {object} options Profile and fact-timeline options.
+ * @param {object} [options] Profile and fact-timeline options.
+ * @param {BufferPool} [bufferPool] Optional reusable codec pool.
  * @returns {WaveStreamingDecoder} Persistent WAVE timeline adapter.
  */
-export function createWaveStreamingDecoder(options) {
-  return new WaveStreamingDecoder(options)
+export function createWaveStreamingDecoder(options, bufferPool) {
+  return new WaveStreamingDecoder(options, bufferPool)
 }
 
 /**
@@ -251,11 +260,12 @@ export function createWaveStreamingDecoder(options) {
  *
  * @param {Float32Array[]} channels Two equal normalized PCM channels.
  * @param {object} [options] Maintained profile options.
+ * @param {BufferPool} [bufferPool] Optional reusable codec pool.
  * @returns {Uint8Array} Complete ATRAC3 WAVE byte image.
  */
-export function encodeWavePcm(channels, options = {}) {
+export function encodeWavePcm(channels, options = {}, bufferPool) {
   validateChunk(channels)
-  const encoder = new WaveStreamingEncoder(options)
+  const encoder = new WaveStreamingEncoder(options, bufferPool)
   const frames = encoder.write(channels)
   frames.push(...encoder.finish())
   return createWave(frames, {
@@ -269,20 +279,24 @@ export function encodeWavePcm(channels, options = {}) {
  * Decode a complete ATRAC3 WAVE byte image to planar normalized PCM.
  *
  * @param {Uint8Array} input Complete ATRAC3 WAVE byte image.
+ * @param {BufferPool} [bufferPool] Optional reusable codec pool.
  * @returns {Float32Array[]} Two equal decoded PCM channels.
  */
-export function decodeWavePcm(input) {
+export function decodeWavePcm(input, bufferPool) {
   const parsed = parseWave(input)
-  const sampleCount =
-    parsed.fact?.sampleCount ??
-    Math.max(0, parsed.frameCount * FRAME_SAMPLES - STREAM_PRIMING_SAMPLES)
   const primingSampleCount =
     parsed.fact?.primingSampleCount ?? STREAM_PRIMING_SAMPLES
-  const decoder = new WaveStreamingDecoder({
-    bitrateKbps: parsed.profile.bitrateKbps,
-    sampleCount,
-    primingSampleCount,
-  })
+  const sampleCount =
+    parsed.fact?.sampleCount ??
+    Math.max(0, parsed.frameCount * FRAME_SAMPLES - primingSampleCount)
+  const decoder = new WaveStreamingDecoder(
+    {
+      bitrateKbps: parsed.profile.bitrateKbps,
+      sampleCount,
+      primingSampleCount,
+    },
+    bufferPool
+  )
   const output = [new Float32Array(sampleCount), new Float32Array(sampleCount)]
   let outputOffset = 0
   for (const frame of parsed.frames()) {

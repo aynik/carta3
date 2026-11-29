@@ -79,7 +79,7 @@ function commitJointDecoder(decoder) {
  * @param {object} context Pipeline ownership context.
  * @returns {Function} Layered capture.
  */
-export function beginLayered(context) {
+function beginLayered(context) {
   const encoder = context.bufferPool.encoder
   const histories = encoder.state.layeredHistories
   const work = encoder.frame.layeredWork
@@ -102,7 +102,7 @@ export function beginLayered(context) {
  * @param {object} context Pipeline ownership context.
  * @returns {Function} Layered publication.
  */
-export function commitLayered(context) {
+function commitLayered(context) {
   const encoder = context.bufferPool.encoder
   const histories = encoder.state.layeredHistories
   const jointHistory = encoder.state.jointStereoHistory

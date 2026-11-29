@@ -21,16 +21,29 @@ class DecoderHeaderState {
    * @param {object} profile Immutable decoder profile.
    */
   constructor(profile) {
+    this.gainScaleSelectors = new Uint8Array(SUBBAND_COUNT)
+    this.previousGainScaleSelectors = new Uint8Array(SUBBAND_COUNT)
+    this.reset(profile)
+  }
+
+  /**
+   * Reset header history in place for one resolved decoder profile.
+   *
+   * @param {object} profile Immutable decoder profile.
+   * @returns {DecoderHeaderState} This reset header history.
+   */
+  reset(profile) {
     this.jointStereoLayout = profile.bitrateKbps === 66
-    this.gainScaleSelectors = new Uint8Array([3, 3, 3, 3])
+    this.gainScaleSelectors.fill(3)
     this.pairScaleIndex = -1
     this.unitMode = DECODER_UNIT_MODE_DEFAULT
-    this.previousGainScaleSelectors = new Uint8Array([3, 3, 3, 3])
+    this.previousGainScaleSelectors.fill(3)
     this.previousPairScaleIndex = -1
     this.previousUnitMode = DECODER_UNIT_MODE_DEFAULT
     this.stepBytes = this.jointStereoLayout
       ? profile.bytesPerFrame
       : profile.bytesPerFrame / MAX_CHANNELS
+    return this
   }
 
   /**
@@ -69,7 +82,7 @@ class DecoderHeaderState {
 }
 
 /** Fixed-capacity sentinel-terminated decoded gain-pair table. */
-export class GainPairTable {
+class GainPairTable {
   /** Allocate an inactive table with an explicit terminal sentinel. */
   constructor() {
     this.starts = new Uint32Array(DECODER_PAIR_ENTRIES)
@@ -118,6 +131,21 @@ export class DecoderChannelHistory {
       { length: DECODER_MAX_UNITS },
       () => new GainPairTable()
     )
+  }
+
+  /**
+   * Clear persistent synthesis tail, overlap, and gain-pair history in place.
+   *
+   * @returns {DecoderChannelHistory} This reset history.
+   */
+  reset() {
+    this.previousBlockCount = 0
+    this.synthesisTail.fill(0)
+    for (let unit = 0; unit < DECODER_MAX_UNITS; unit++) {
+      this.overlap[unit].fill(0)
+      this.pairTables[unit].reset()
+    }
+    return this
   }
 
   /**
@@ -176,7 +204,7 @@ export class DecoderChannelWork {
 }
 
 /** Validated current-frame joint header pending chronological publication. */
-export class PendingJointHeader {
+class PendingJointHeader {
   /** Allocate fixed storage for one parsed shared-layout header. */
   constructor() {
     this.pairScaleIndex = -1
@@ -186,7 +214,7 @@ export class PendingJointHeader {
 }
 
 /** Complete current-frame joint-stereo signal decision. */
-export class JointStereoMix {
+class JointStereoMix {
   /** Allocate fixed previous/current gain and pair scale vectors. */
   constructor() {
     const scaleCount = SUBBAND_COUNT * 2
@@ -214,6 +242,21 @@ export class DecoderState {
       { length: MAX_CHANNELS },
       () => new DecoderChannelHistory()
     )
+  }
+
+  /**
+   * Reset committed decoder state in place for one resolved profile.
+   *
+   * @param {object} profile Immutable decoder profile.
+   * @returns {DecoderState} This reset decoder state.
+   */
+  reset(profile) {
+    this.profile = profile
+    this.header.reset(profile)
+    for (let channel = 0; channel < MAX_CHANNELS; channel++) {
+      this.channels[channel].reset()
+    }
+    return this
   }
 
   /**
@@ -246,7 +289,7 @@ export class DecoderState {
 }
 
 /** Parsed channel syntax for one frame. */
-export class DecodedChannelFrame {
+class DecodedChannelFrame {
   /** Allocate empty syntax tables and run metadata. */
   constructor() {
     this.pairTables = Array.from(
@@ -298,20 +341,22 @@ export class DecoderFrameState {
    * @returns {DecoderFrameState} This prepared frame owner.
    */
   prepare(profile) {
-    this.header = new DecoderHeaderState(profile)
+    if (this.header === null) this.header = new DecoderHeaderState(profile)
+    else this.header.reset(profile)
     return this
   }
 }
 
 /**
- * Allocate committed history and prepare detached work for one decoder stream.
+ * Allocate or reset committed history and detached work for one decoder stream.
  *
  * @param {object} profile Resolved stream profile.
  * @param {object} decoder Decoder pool ownership root.
  * @returns {object} Initialized decoder storage.
  */
 export function initializeDecoderStream(profile, decoder) {
-  decoder.state = new DecoderState(profile)
+  if (decoder.state === null) decoder.state = new DecoderState(profile)
+  else decoder.state.reset(profile)
   decoder.frame.prepare(profile)
   return decoder
 }

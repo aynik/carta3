@@ -16,7 +16,7 @@ const textDecoder = new TextDecoder('ascii')
  * @param {number} offset
  * @param {string} value
  */
-function writeFourCc(output, offset, value) {
+export function writeFourCc(output, offset, value) {
   for (let index = 0; index < 4; index++)
     output[offset + index] = value.charCodeAt(index)
 }
