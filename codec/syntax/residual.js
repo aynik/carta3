@@ -9,9 +9,12 @@ import {
 import {
   quantizeResidualCoefficient,
   residualQuantGroupScale,
+  validateResidualSyntax,
 } from '../quantization/residual.js'
 import { float32FromBits } from '../utils.js'
-import { BitCounter } from './bitstream.js'
+import { BitCounter, BitWriter, writeBitsAt } from './bitstream.js'
+
+export { validateResidualSyntax }
 
 /**
  * Expand one compact residual mode into its encoder and decoder descriptor.
@@ -85,21 +88,6 @@ export function residualCodebook(mode) {
 }
 
 /**
- * Validate one residual mode and scale-factor syntax pair.
- *
- * @param {number} mode Residual coding mode.
- * @param {number} scaleFactor Six-bit scale-factor index.
- */
-export function validateResidualSyntax(mode, scaleFactor) {
-  if (!Number.isInteger(mode) || mode < 1 || mode > 7) {
-    throw new RangeError('Invalid ATRAC3 residual quantization mode')
-  }
-  if (!Number.isInteger(scaleFactor) || scaleFactor < 0 || scaleFactor > 63) {
-    throw new RangeError('Invalid ATRAC3 residual scale factor')
-  }
-}
-
-/**
  * Quantize and write residual symbols over a validated coefficient range.
  *
  * @param {Float32Array} source Complete residual spectrum.
@@ -117,8 +105,13 @@ function writeSymbols(source, range, mode, scaleFactor, sink) {
   const firstLine = range.start
   /** @type {i32} */
   const end = range.end
+  /** @type {i32} */
   const start = sink.bitPosition
   const countOnly = sink.write === BitCounter.prototype.write
+  const output = sink.write === BitWriter.prototype.write ? sink.buffer : null
+  /** @type {i32} */
+  let position = start
+  /** @type {i32} */
   let bits = 0
   if (codebook.paired) {
     for (let line = firstLine; line + 1 < end; line += 2) {
@@ -131,6 +124,8 @@ function writeSymbols(source, range, mode, scaleFactor, sink) {
       const symbol = second + first * 4
       const width = bitLengths[symbol]
       if (countOnly) bits += width
+      else if (output)
+        position = writeBitsAt(sink, output, position, codes[symbol], width)
       else sink.write(codes[symbol], width)
     }
   } else {
@@ -143,6 +138,8 @@ function writeSymbols(source, range, mode, scaleFactor, sink) {
       )
       const width = bitLengths[symbol]
       if (countOnly) bits += width
+      else if (output)
+        position = writeBitsAt(sink, output, position, codes[symbol], width)
       else sink.write(codes[symbol], width)
     }
   }
@@ -175,16 +172,40 @@ export function writeQuantizedResidualSymbols(
   const firstLine = range.start
   /** @type {i32} */
   const end = range.end
+  /** @type {i32} */
   const start = sink.bitPosition
+  const output = sink.write === BitWriter.prototype.write ? sink.buffer : null
+  /** @type {i32} */
+  let position = start
   if (codebook.paired) {
     for (let line = firstLine; line + 1 < end; line += 2) {
       const symbol = symbols[line + 1] + symbols[line] * 4
-      sink.write(codes[symbol], bitLengths[symbol])
+      if (output) {
+        position = writeBitsAt(
+          sink,
+          output,
+          position,
+          codes[symbol],
+          bitLengths[symbol]
+        )
+      } else {
+        sink.write(codes[symbol], bitLengths[symbol])
+      }
     }
   } else {
     for (let line = firstLine; line < end; line++) {
       const symbol = symbols[line]
-      sink.write(codes[symbol], bitLengths[symbol])
+      if (output) {
+        position = writeBitsAt(
+          sink,
+          output,
+          position,
+          codes[symbol],
+          bitLengths[symbol]
+        )
+      } else {
+        sink.write(codes[symbol], bitLengths[symbol])
+      }
     }
   }
   return sink.bitPosition - start

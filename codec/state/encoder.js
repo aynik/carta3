@@ -125,7 +125,11 @@ function configureLayered(profile, encoder) {
   encoder.state.jointStereoHistory.reset(configuration.jointStereo)
 }
 
-/** Detached 132 kbps sound-unit syntax and reusable allocation state. */
+/**
+ * Detached 132 kbps sound-unit syntax and reusable allocation state.
+ *
+ * @nativeStable Own data descriptors and field order stay fixed after construction.
+ */
 export class EncoderChannelBlock {
   /** Allocate an empty fixed-capacity channel block. */
   constructor() {
@@ -202,7 +206,11 @@ export class EncoderChannelBlock {
   }
 }
 
-/** Persistent analysis and gain history for one independent channel. */
+/**
+ * Persistent analysis and gain history for one independent channel.
+ *
+ * @nativeStable Own data descriptors and field order stay fixed after construction.
+ */
 export class IndependentChannelHistory {
   /** Allocate compact history with stable typed-array identities. */
   constructor() {
@@ -292,7 +300,11 @@ export class IndependentChannelHistory {
   }
 }
 
-/** Mutable rate-distortion candidate used only within one allocation call. */
+/**
+ * Mutable rate-distortion candidate used only within one allocation call.
+ *
+ * @nativeStable Own data descriptors and field order stay fixed after construction.
+ */
 export class SoundUnitAllocationCandidate {
   /**
    * Allocate fixed-capacity vectors and optionally seed their syntax fields.
@@ -350,7 +362,11 @@ export class SoundUnitAllocationCandidate {
   }
 }
 
-/** Stage-private storage for exact sound-unit allocation searches. */
+/**
+ * Stage-private storage for exact sound-unit allocation searches.
+ *
+ * @nativeStable Own data descriptors and field order stay fixed after construction.
+ */
 export class SoundUnitAllocationScratch {
   /** Allocate all fixed-capacity allocation candidates and measurements. */
   constructor() {
@@ -382,7 +398,11 @@ export class SoundUnitAllocationScratch {
   }
 }
 
-/** Stage-private buffers for adaptive gain-point detection. */
+/**
+ * Stage-private buffers for adaptive gain-point detection.
+ *
+ * @nativeStable Own data descriptors and field order stay fixed after construction.
+ */
 export class GainAnalysisScratch {
   /** Allocate detector evidence reused for each channel and band. */
   constructor() {
@@ -412,7 +432,11 @@ export class GainAnalysisScratch {
   }
 }
 
-/** Stage-private buffers for gain-envelope reconstruction and comparison. */
+/**
+ * Stage-private buffers for gain-envelope reconstruction and comparison.
+ *
+ * @nativeStable Own data descriptors and field order stay fixed after construction.
+ */
 export class GainScaleScratch {
   /** Allocate reusable envelopes, steps, and detached gain records. */
   constructor() {
@@ -428,7 +452,11 @@ export class GainScaleScratch {
   }
 }
 
-/** Stage-private buffers for cascaded four-band QMF analysis. */
+/**
+ * Stage-private buffers for cascaded four-band QMF analysis.
+ *
+ * @nativeStable Own data descriptors and field order stay fixed after construction.
+ */
 export class QmfAnalysisScratch {
   /** Allocate the cascaded stage outputs and configurable QMF kernel storage. */
   constructor() {
@@ -451,7 +479,11 @@ export class QmfAnalysisScratch {
   }
 }
 
-/** Stage-private work vectors for one 256-line forward MDCT. */
+/**
+ * Stage-private work vectors for one 256-line forward MDCT.
+ *
+ * @nativeStable Own data descriptors and field order stay fixed after construction.
+ */
 export class MdctScratch {
   /** Allocate window, folding, and complex FFT work vectors. */
   constructor() {

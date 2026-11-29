@@ -9,7 +9,7 @@
  * Reject field widths outside the shared bitstream primitive's safe range.
  *
  * @param {number} bitCount
- * @returns {void}
+ * @returns {i32} Validated field width.
  */
 function assertBitCount(bitCount) {
   if (!Number.isInteger(bitCount) || bitCount < 0 || bitCount > 32) {
@@ -17,9 +17,15 @@ function assertBitCount(bitCount) {
       `Bit count must be an integer in 0..32, got ${bitCount}`
     )
   }
+  return bitCount
 }
 
-/** Reusable MSB-first writer used by ATRAC3 syntax objects. */
+/**
+ * Reusable MSB-first writer used by ATRAC3 syntax objects.
+ *
+ * @property {i32} bitPosition Frame-local bit cursor.
+ * @nativeStable Own data descriptors and field order stay fixed after construction.
+ */
 export class BitWriter {
   /**
    * Wrap a destination buffer at an optional initial bit position.
@@ -40,17 +46,39 @@ export class BitWriter {
    * @returns {void}
    */
   write(value, bitCount) {
-    assertBitCount(bitCount)
+    /** @type {i32} */
     const position = this.bitPosition
-    if (position < 0 || position + bitCount > this.buffer.length * 8) {
-      throw new RangeError('Bit write exceeds destination buffer')
-    }
-    packBits(this.buffer, position, value, bitCount)
-    this.bitPosition = position + bitCount
+    writeBitsAt(this, this.buffer, position, value, bitCount)
   }
 }
 
-/** Destination-free syntax sink used for exact bit accounting. */
+/**
+ * Write one field using a caller-cached buffer and cursor, then publish its end.
+ *
+ * @param {BitWriter} writer Destination owner.
+ * @param {Uint8Array} buffer Destination bytes.
+ * @param {i32} bitPosition Initial frame-local cursor.
+ * @param {number} value Unsigned low-bit field.
+ * @param {number} bitCount Field width from zero through 32.
+ * @returns {i32} Cursor following the successfully written field.
+ */
+export function writeBitsAt(writer, buffer, bitPosition, value, bitCount) {
+  const width = assertBitCount(bitCount)
+  if (bitPosition < 0 || bitPosition + width > buffer.length * 8) {
+    throw new RangeError('Bit write exceeds destination buffer')
+  }
+  packField(buffer, bitPosition, value, width)
+  const next = bitPosition + width
+  writer.bitPosition = next
+  return next
+}
+
+/**
+ * Destination-free syntax sink used for exact bit accounting.
+ *
+ * @property {i32} bitPosition Frame-local bit count.
+ * @nativeStable Own data descriptors and field order stay fixed after construction.
+ */
 export class BitCounter {
   /**
    * Start exact accounting at an optional existing bit position.
@@ -69,13 +97,17 @@ export class BitCounter {
    * @returns {void}
    */
   write(_value, bitCount) {
-    assertBitCount(bitCount)
-    const position = this.bitPosition
-    this.bitPosition = position + bitCount
+    const width = assertBitCount(bitCount)
+    this.bitPosition += width
   }
 }
 
-/** Reusable zero-padded MSB-first reader used by ATRAC3 syntax objects. */
+/**
+ * Reusable zero-padded MSB-first reader used by ATRAC3 syntax objects.
+ *
+ * @property {i32} bitPosition Frame-local bit cursor.
+ * @nativeStable Own data descriptors and field order stay fixed after construction.
+ */
 export class BitReader {
   /**
    * Wrap a zero-padded source at an optional initial bit position.
@@ -125,26 +157,45 @@ export class BitReader {
 }
 
 /**
- * Pack bits into a buffer at a specific bit position
+ * Pack one validated bit field into a byte buffer.
  *
- * @param {Uint8Array} buffer - Destination buffer
- * @param {i32} bitPosition - Bit position to start writing at
- * @param {number} value - Value to pack
- * @param {number} bitCount - Number of bits to pack
+ * @param {Uint8Array} buffer Destination bytes.
+ * @param {i32} bitPosition Nonnegative starting bit cursor.
+ * @param {number} value Unsigned low-bit field.
+ * @param {i32} width Validated field width in 0..32.
  * @returns {void}
- * @nativeUnchecked Callers use nonnegative bit positions; the byte loop
- * checks its upper bound.
+ * @nativeUnchecked Callers use nonnegative bit positions and validated widths.
  */
-export function packBits(buffer, bitPosition, value, bitCount) {
-  assertBitCount(bitCount)
-  if (bitCount === 0) return
+function packField(buffer, bitPosition, value, width) {
+  if (width === 0) return
 
-  const width = bitCount | 0
   const byteLength = buffer.length
   let byteIndex = bitPosition >> 3
   let bitOffset = bitPosition & 7
-
   const signedValue = Number(value) | 0
+
+  if (bitOffset + width <= 8 && byteIndex < byteLength) {
+    const shift = 8 - bitOffset - width
+    const fieldMask = (1 << width) - 1
+    const mask = fieldMask << shift
+    buffer[byteIndex] =
+      (buffer[byteIndex] & ~mask) | ((signedValue & fieldMask) << shift)
+    return
+  }
+
+  if (bitOffset + width <= 16 && byteIndex + 1 < byteLength) {
+    const shift = 16 - bitOffset - width
+    const fieldMask = (1 << width) - 1
+    const mask = fieldMask << shift
+    const shifted = (signedValue & fieldMask) << shift
+    const highMask = (mask >>> 8) & 0xff
+    const lowMask = mask & 0xff
+    buffer[byteIndex] =
+      (buffer[byteIndex] & ~highMask) | ((shifted >>> 8) & highMask)
+    buffer[byteIndex + 1] =
+      (buffer[byteIndex + 1] & ~lowMask) | (shifted & lowMask)
+    return
+  }
 
   let bitsWritten = 0
   while (bitsWritten < width && byteIndex < byteLength) {
@@ -165,6 +216,19 @@ export function packBits(buffer, bitPosition, value, bitCount) {
 }
 
 /**
+ * Pack bits into a buffer at a specific bit position
+ *
+ * @param {Uint8Array} buffer - Destination buffer
+ * @param {i32} bitPosition - Bit position to start writing at
+ * @param {number} value - Value to pack
+ * @param {number} bitCount - Number of bits to pack
+ * @returns {void}
+ */
+export function packBits(buffer, bitPosition, value, bitCount) {
+  packField(buffer, bitPosition, value, assertBitCount(bitCount))
+}
+
+/**
  * Unpack bits from a buffer at a specific bit position
  *
  * @param {Uint8Array} buffer - Source buffer
@@ -175,10 +239,9 @@ export function packBits(buffer, bitPosition, value, bitCount) {
  * checks its upper bound.
  */
 export function unpackBits(buffer, bitPosition, bitCount) {
-  assertBitCount(bitCount)
-  if (bitCount === 0) return 0
+  const width = assertBitCount(bitCount)
+  if (width === 0) return 0
 
-  const width = bitCount | 0
   const byteLength = buffer.length
   let byteIndex = bitPosition >> 3
   let bitOffset = bitPosition & 7
@@ -209,9 +272,9 @@ export function unpackBits(buffer, bitPosition, bitCount) {
  * @returns {number} Unpacked signed value (two's complement)
  */
 export function unpackSignedBits(buffer, bitPosition, bitCount) {
-  assertBitCount(bitCount)
-  if (bitCount === 0) return 0
-  const value = unpackBits(buffer, bitPosition, bitCount)
-  const signBit = 2 ** (bitCount - 1)
-  return value >= signBit ? value - 2 ** bitCount : value
+  const width = assertBitCount(bitCount)
+  if (width === 0) return 0
+  const value = unpackBits(buffer, bitPosition, width)
+  const shift = 32 - width
+  return (value << shift) >> shift
 }

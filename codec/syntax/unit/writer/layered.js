@@ -1,77 +1,13 @@
 /** Carta3 Audio Codec - Layered channel bitstream emission. */
 
+import { CHANNEL_SYNC } from '../../../core/constants.js'
+import { AllocationWorkView } from '../../../state/allocation.js'
+import { BitCounter, BitWriter } from '../../bitstream.js'
+import { packPairBlockGains } from '../../gain.js'
 import {
   writeQuantizedResidualSymbols,
   writeResidualSymbols,
 } from '../../residual.js'
-import { AllocationWorkView } from '../../../state/allocation.js'
-import {
-  PAIR_BLOCK_GAIN_COUNT_WORD,
-  PAIR_BLOCK_GAIN_LEVEL_OFFSET,
-} from '../../../core/constants.js'
-import { BitCounter } from '../../bitstream.js'
-import {
-  IndependentChannelHeader,
-  JointStereoHeader,
-  SpectrumAllocation,
-} from '../../records.js'
-
-/** Bit sink implementing the layered channel's two-byte merge behavior. */
-class LayerBitEmitter {
-  /**
-   * Wrap a frame destination at an absolute starting bit position.
-   *
-   * @param {Uint8Array} output
-   * @param {number} bitPosition
-   */
-  constructor(output, bitPosition) {
-    this.output = output
-    this.bitPosition = bitPosition
-  }
-
-  /**
-   * Write one value using the layered channel's two-byte merge behavior.
-   *
-   * @param {number} value
-   * @param {i32} width
-   */
-  write(value, width) {
-    /** @type {Uint8Array} */
-    const output = this.output
-    /** @type {i32} */
-    const position = this.bitPosition
-    const byteIndex = position >> 3
-    const bitOffset = position & 7
-    const shift = 16 - width - bitOffset
-    const shifted = (value << (shift & 0x1f)) >>> 0
-    if (byteIndex + 1 < output.length) {
-      output[byteIndex + 1] = shifted & 0xff
-      output[byteIndex] = output[byteIndex] | ((shifted >>> 8) & 0xff)
-    } else if (byteIndex < output.length) {
-      output[byteIndex] = output[byteIndex] | ((shifted >>> 8) & 0xff)
-    }
-    this.bitPosition = position + width
-  }
-}
-
-/**
- * Write gain syntax for every active transform unit.
- *
- * @param {Uint32Array[]} pairBlocks
- * @param {number} unitCount
- * @param {object} sink
- */
-function writePairBlockGains(pairBlocks, unitCount, sink) {
-  for (let unit = 0; unit < unitCount; unit++) {
-    const block = pairBlocks[unit]
-    const count = block[PAIR_BLOCK_GAIN_COUNT_WORD]
-    sink.write(count, 3)
-    for (let entry = 0; entry < count; entry++) {
-      sink.write(block[PAIR_BLOCK_GAIN_LEVEL_OFFSET + entry], 4)
-      sink.write(block[entry], 5)
-    }
-  }
-}
 
 /**
  * Reinterpret residual spectrum words as a zero-copy Float32 view.
@@ -105,39 +41,46 @@ function writeLayeredChannel(
 ) {
   const allocation = new AllocationWorkView(work)
   const unitCount = allocation.unitCount
+  const unitMode = (unitCount - 1) & 3
   if (layer.jointSecondary) {
     if (gainSelectors?.length < 4) {
       throw new RangeError('ATRAC3 joint-stereo gain selectors are incomplete')
     }
-    const header = JointStereoHeader.create(
-      previousOutput,
-      gainSelectors,
-      (unitCount - 1) >>> 0
-    )
-    sink.write(header.first, 8)
-    sink.write(header.second, 8)
+    const first =
+      (gainSelectors[1] + (gainSelectors[0] + previousOutput * 4) * 4) & 0xff
+    const second =
+      ((gainSelectors[3] + gainSelectors[2] * 4) * 16 + 0x0c + unitMode) & 0xff
+    sink.write(first, 8)
+    sink.write(second, 8)
   } else {
-    IndependentChannelHeader.fromUnitCount(unitCount).pack(sink)
+    sink.write(CHANNEL_SYNC, 6)
+    sink.write(unitMode, 2)
   }
 
-  writePairBlockGains(layer.pairBlocks, unitCount, sink)
+  packPairBlockGains(layer.pairBlocks, unitCount, sink)
   if (allocation.toneRegionCount !== 0) {
     throw new RangeError('Layered ATRAC3 tone emission is not yet ported')
   }
   sink.write(0, 5)
 
   const bandCount = allocation.activeBandCount
-  const modes = new Int32Array(32)
-  const scaleFactors = new Int32Array(32)
-  for (let band = 0; band < bandCount; band++) {
-    modes[band] = allocation.mode(band)
-    scaleFactors[band] = allocation.scaleFactor(band)
+  if (!Number.isInteger(bandCount) || bandCount < 1 || bandCount > 32) {
+    throw new RangeError('ATRAC3 spectrum group count must be in 1..32')
   }
-  new SpectrumAllocation(bandCount, 0, modes, scaleFactors).pack(sink)
+  sink.write(bandCount - 1, 5)
+  sink.write(0, 1)
   for (let band = 0; band < bandCount; band++) {
-    const mode = modes[band]
+    sink.write(allocation.mode(band), 3)
+  }
+  for (let band = 0; band < bandCount; band++) {
+    if (allocation.mode(band) !== 0) {
+      sink.write(allocation.scaleFactor(band), 6)
+    }
+  }
+  for (let band = 0; band < bandCount; band++) {
+    const mode = allocation.mode(band)
     if (mode !== 0) {
-      writeSymbols(band, mode, scaleFactors[band], sink)
+      writeSymbols(band, mode, allocation.scaleFactor(band), sink)
     }
   }
   return sink.bitPosition
@@ -191,8 +134,8 @@ export function packLayeredChannel(
   if (outputOffsetBytes + headerBytes > output.length) {
     throw new RangeError('ATRAC3 layered channel header exceeds output')
   }
-  const sink = new LayerBitEmitter(output, outputOffsetBytes * 8)
-  const end = writeLayeredChannel(
+  const sink = new BitWriter(output, outputOffsetBytes * 8)
+  return writeLayeredChannel(
     layer,
     work,
     sink,
@@ -209,8 +152,4 @@ export function packLayeredChannel(
       gainSelectors,
     }
   )
-  if (end > output.length * 8) {
-    throw new RangeError('ATRAC3 layered channel payload exceeds output')
-  }
-  return end
 }

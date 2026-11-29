@@ -8,7 +8,17 @@ import {
   WORD_LENGTH_QUANTIZER_LEVELS,
   WORD_LENGTH_VALUE_BITS,
 } from '../core/tables.js'
-import { BitCounter, BitReader, BitWriter, packBits } from './bitstream.js'
+import { BitCounter, BitReader, BitWriter, writeBitsAt } from './bitstream.js'
+
+/** Paired mode-1 spectral reconstruction values indexed by compact pair rank. */
+const PAIR_RECONSTRUCTION_SCALES = new Float32Array([
+  -3255, -3255, 0, -3255, 3255, 0, 0, 3255, 3255, -3255,
+])
+
+/** Mapping from 4-bit paired Huffman symbol to compact pair rank, or -1 if invalid. */
+const PAIR_RECONSTRUCTION_RANKS = new Int8Array([
+  5, 6, -1, 2, 4, 7, -1, 8, -1, -1, -1, -1, 1, 3, -1, 0,
+])
 
 /**
  * @typedef {object} HuffmanTable
@@ -131,7 +141,7 @@ function readHuffmanSymbol(table, reader) {
       code =
         (code << 1) | ((buffer[position >> 3] >>> (7 - (position & 7))) & 1)
       position++
-      const symbol = decodeSymbols[2 ** width + code]
+      const symbol = decodeSymbols[(1 << width) + code]
       if (symbol >= 0) {
         reader.bitPosition = position
         return symbol
@@ -142,8 +152,8 @@ function readHuffmanSymbol(table, reader) {
   }
   let code = 0
   for (let width = 1; width <= maxCodeLength; width++) {
-    code = code * 2 + reader.read(1)
-    const symbol = decodeSymbols[2 ** width + code]
+    code = (code << 1) | reader.read(1)
+    const symbol = decodeSymbols[(1 << width) + code]
     if (symbol >= 0) return symbol
   }
   throw new RangeError('Invalid ATRAC3 Huffman codeword')
@@ -168,7 +178,7 @@ function reconstructionRank(symbol, wordLength) {
     if (symbol === zeroSymbol) return 0
   }
   const stepCount = WORD_LENGTH_QUANTIZER_LEVELS[wordLength]
-  const mask = 2 ** WORD_LENGTH_VALUE_BITS[wordLength] - 1
+  const mask = (1 << WORD_LENGTH_VALUE_BITS[wordLength]) - 1
   if (symbol <= stepCount) return symbol
   const negativeStart = mask - stepCount + 1
   if (symbol >= negativeStart) return symbol - (mask - stepCount * 2)
@@ -228,11 +238,18 @@ export function measureHuffmanBits(
  * @param {Int32Array} values Signed symbols in encoder representation.
  * @param {object} sink Bit writer or counter.
  * @param {number} [count] Number of values to write.
+ * @param {i32} [start=0] First symbol in the source row.
  * @returns {number} Number of bits written.
  */
-export function writeHuffman(table, values, sink, count = values.length) {
+export function writeHuffman(
+  table,
+  values,
+  sink,
+  count = values.length,
+  start = 0
+) {
   if (sink instanceof BitCounter) {
-    const bits = measureHuffmanBits(table, values, count)
+    const bits = measureHuffmanBits(table, values, count, start)
     const position = sink.bitPosition
     sink.bitPosition = position + bits
     return bits
@@ -240,15 +257,20 @@ export function writeHuffman(table, values, sink, count = values.length) {
   /** @type {number} */
   const symbolCount = count
   const stride = symbolStride(table, values, symbolCount)
+  if (start < 0 || start + symbolCount > values.length) {
+    throw new RangeError('ATRAC3 Huffman symbol count is invalid')
+  }
+  /** @type {i32} */
+  const end = start + symbolCount
   const codes = table.codes
   const bitLengths = table.bitLengths
   const mask = table.valueMask
   const valueBits = table.valueBits
-  const start = sink.bitPosition
+  const startBit = sink.bitPosition
   const output = sink.write === BitWriter.prototype.write ? sink.buffer : null
-  const bitLimit = output ? output.length * 8 : 0
-  let position = start
-  for (let index = 0; index < symbolCount; index += stride) {
+  /** @type {i32} */
+  let position = startBit
+  for (let index = start; index < end; index += stride) {
     const symbol = groupedSymbol(values, index, mask, valueBits, stride)
     if (symbol >= codes.length) {
       if (output) sink.bitPosition = position
@@ -256,18 +278,12 @@ export function writeHuffman(table, values, sink, count = values.length) {
     }
     const width = bitLengths[symbol]
     if (output) {
-      if (position < 0 || position + width > bitLimit) {
-        sink.bitPosition = position
-        throw new RangeError('Bit write exceeds destination buffer')
-      }
-      packBits(output, position, codes[symbol], width)
-      position += width
+      position = writeBitsAt(sink, output, position, codes[symbol], width)
     } else {
       sink.write(codes[symbol], width)
     }
   }
-  if (output) sink.bitPosition = position
-  return sink.bitPosition - start
+  return sink.bitPosition - startBit
 }
 
 /**
@@ -290,20 +306,14 @@ export function readHuffmanRun(reader, tableSelector, codeIndex, sampleCount) {
     if ((sampleCount & 1) !== 0) {
       throw new RangeError('Paired ATRAC3 Huffman run must be even')
     }
-    const pairScales = new Float32Array([
-      -3255, -3255, 0, -3255, 3255, 0, 0, 3255, 3255, -3255,
-    ])
-    const pairRanks = new Int8Array([
-      5, 6, -1, 2, 4, 7, -1, 8, -1, -1, -1, -1, 1, 3, -1, 0,
-    ])
     for (let index = 0; index < sampleCount; index += 2) {
       const symbol = readHuffmanSymbol(table, reader)
-      const rank = pairRanks[symbol]
+      const rank = PAIR_RECONSTRUCTION_RANKS[symbol]
       if (rank < 0) {
         throw new RangeError('Invalid paired ATRAC3 spectral symbol')
       }
-      output[index] = pairScales[rank]
-      output[index + 1] = pairScales[rank + 1]
+      output[index] = PAIR_RECONSTRUCTION_SCALES[rank]
+      output[index + 1] = PAIR_RECONSTRUCTION_SCALES[rank + 1]
     }
     return output
   }

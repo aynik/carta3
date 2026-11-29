@@ -2,7 +2,11 @@
 
 import { JOINT_STEREO_ALL_SLOTS, SUBBAND_COUNT } from '../core/constants.js'
 
-/** Persistent cross-frame joint-stereo history. */
+/**
+ * Persistent cross-frame joint-stereo history.
+ *
+ * @nativeStable Own data descriptors and field order stay fixed after construction.
+ */
 export class JointStereoHistory {
   /** Allocate neutral history with stable array identities. */
   constructor() {
@@ -52,7 +56,11 @@ export class JointStereoHistory {
   }
 }
 
-/** Reusable current-frame joint-stereo configuration, history, and plan. */
+/**
+ * Reusable current-frame joint-stereo configuration, history, and plan.
+ *
+ * @nativeStable Own data descriptors and field order stay fixed after construction.
+ */
 export class JointStereoWork {
   /** Allocate neutral work with stable plan and history identities. */
   constructor() {

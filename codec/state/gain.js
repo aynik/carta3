@@ -2,7 +2,11 @@
 
 import { GAIN_SLOT_COUNT } from '../core/constants.js'
 
-/** Coded gain fields plus encoder-local detector history. */
+/**
+ * Coded gain fields plus encoder-local detector history.
+ *
+ * @nativeStable Own data descriptors and field order stay fixed after construction.
+ */
 export class GainRecord {
   /** Create an inactive record with fixed-capacity point storage. */
   constructor() {

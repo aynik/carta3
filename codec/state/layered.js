@@ -28,7 +28,11 @@ import {
 } from '../core/constants.js'
 import { float32FromBits, float32ToBits } from '../utils.js'
 
-/** Persistent gain evidence for one layered pair block. */
+/**
+ * Persistent gain evidence for one layered pair block.
+ *
+ * @nativeStable Own data descriptors and field order stay fixed after construction.
+ */
 class PairGainHistory {
   /** Allocate compact zeroed evidence. */
   constructor() {
@@ -39,7 +43,11 @@ class PairGainHistory {
   }
 }
 
-/** Persistent cross-frame history for one low-rate layer. */
+/**
+ * Persistent cross-frame history for one low-rate layer.
+ *
+ * @nativeStable Own data descriptors and field order stay fixed after construction.
+ */
 export class LayerHistory {
   /** Allocate compact zeroed history with stable typed-array identities. */
   constructor() {
@@ -123,7 +131,11 @@ export class LayerHistory {
   }
 }
 
-/** Complete reusable work and current product for one low-rate layer. */
+/**
+ * Complete reusable work and current product for one low-rate layer.
+ *
+ * @nativeStable Own data descriptors and field order stay fixed after construction.
+ */
 export class LayerWork {
   /** Allocate frame work with stable product and history identities. */
   constructor() {
@@ -226,7 +238,11 @@ export class LayerWork {
   }
 }
 
-/** Stage-private storage for one layered gain analysis call. */
+/**
+ * Stage-private storage for one layered gain analysis call.
+ *
+ * @nativeStable Own data descriptors and field order stay fixed after construction.
+ */
 export class LayeredGainScratch {
   /** Allocate reusable gain measurements and selection cursors. */
   constructor() {
@@ -236,7 +252,11 @@ export class LayeredGainScratch {
   }
 }
 
-/** Stage-private storage for one layered MDCT call. */
+/**
+ * Stage-private storage for one layered MDCT call.
+ *
+ * @nativeStable Own data descriptors and field order stay fixed after construction.
+ */
 export class LayeredMdctScratch {
   /** Allocate reusable transform values and initial gain scales. */
   constructor() {
@@ -245,7 +265,11 @@ export class LayeredMdctScratch {
   }
 }
 
-/** Frame-local residual measurements carried from analysis into allocation. */
+/**
+ * Frame-local residual measurements carried from analysis into allocation.
+ *
+ * @nativeStable Own data descriptors and field order stay fixed after construction.
+ */
 export class ResidualSourceProfile {
   /** Allocate fixed-capacity residual measurements for one source layer. */
   constructor() {
@@ -271,7 +295,11 @@ export class ResidualSourceProfile {
   }
 }
 
-/** Stage-private alternatives and source evidence for layered allocation. */
+/**
+ * Stage-private alternatives and source evidence for layered allocation.
+ *
+ * @nativeStable Own data descriptors and field order stay fixed after construction.
+ */
 export class LayeredAllocationScratch {
   /** Allocate per-channel candidate images and residual source profiles. */
   constructor() {

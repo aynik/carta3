@@ -1,5 +1,6 @@
 /** Carta3 Audio Codec - Independent sound-unit costing and emission. */
 
+import { CHANNEL_SYNC } from '../../../core/constants.js'
 import { packGainRecords } from '../../gain.js'
 import { HUFFMAN_FAMILIES, writeHuffman } from '../../entropy.js'
 import {
@@ -8,14 +9,6 @@ import {
   TONE_GROUP_BY_ENTRY,
 } from '../../../core/tables.js'
 import { BitCounter, BitWriter } from '../../bitstream.js'
-import {
-  IndependentChannelHeader,
-  SpectrumAllocation,
-  ToneItemHeader,
-  ToneListCount,
-  ToneRegionHeader,
-  ToneSectionHeader,
-} from '../../records.js'
 
 /**
  * Validate the one-to-four transform-unit syntax geometry.
@@ -36,7 +29,8 @@ function validateUnitCount(unitCount) {
  */
 function writeHeader(syntax, sink) {
   validateUnitCount(syntax.componentGroupCount)
-  IndependentChannelHeader.fromUnitCount(syntax.componentGroupCount).pack(sink)
+  sink.write(CHANNEL_SYNC, 6)
+  sink.write((syntax.componentGroupCount - 1) & 3, 2)
 }
 
 /**
@@ -55,8 +49,9 @@ function writeToneComponents(syntax, sink) {
   ) {
     throw new RangeError('ATRAC3 tone component count must be in 0..31')
   }
-  new ToneSectionHeader(componentCount, syntax.componentMode).pack(sink)
+  sink.write(componentCount, 5)
   if (componentCount === 0) return 0
+  sink.write(syntax.componentMode, 2)
   if (syntax.componentMode === 3) {
     throw new RangeError('ATRAC3 tone component mode 3 is invalid')
   }
@@ -71,12 +66,9 @@ function writeToneComponents(syntax, sink) {
     for (let unit = 0; unit < syntax.componentGroupCount; unit++) {
       channelMask = (channelMask << 1) | entry.groupFlags[unit]
     }
-    new ToneRegionHeader(
-      channelMask,
-      entry.descriptorIndex,
-      entry.huffmanTableBaseIndex,
-      syntax.componentGroupCount
-    ).pack(sink)
+    sink.write(channelMask, syntax.componentGroupCount)
+    sink.write(entry.descriptorIndex, 3)
+    sink.write(entry.huffmanTableBaseIndex, 3)
 
     const table =
       HUFFMAN_FAMILIES[2 + entry.huffmanTableSetIndex]?.[
@@ -96,7 +88,7 @@ function writeToneComponents(syntax, sink) {
       if (!Number.isInteger(listCount) || listCount < 0 || listCount > 7) {
         throw new RangeError('ATRAC3 tone list count must be in 0..7')
       }
-      new ToneListCount(listCount).pack(sink)
+      sink.write(listCount, 3)
       for (let listIndex = 0; listIndex < listCount; listIndex++) {
         toneCount++
         const toneIndex = entry.lists[outer][listIndex]
@@ -104,7 +96,8 @@ function writeToneComponents(syntax, sink) {
         if (toneIndex > 63 || !tone) {
           throw new RangeError('ATRAC3 tone pool index is invalid')
         }
-        new ToneItemHeader(tone.scaleFactorIndex, tone.start & 0x3f).pack(sink)
+        sink.write(tone.scaleFactorIndex, 6)
+        sink.write(tone.start & 0x3f, 6)
         if (coefficientCount + tone.start > 1024) {
           coefficientCount = 1024 - tone.start
         }
@@ -125,24 +118,39 @@ function writeSpectrum(syntax, sink) {
   if (syntax.spectrumTableIndex !== 0 && syntax.spectrumTableIndex !== 1) {
     throw new RangeError('ATRAC3 spectrum table selector must be 0 or 1')
   }
-  const allocation = new SpectrumAllocation(
-    syntax.spectrumGroupCount,
-    syntax.spectrumTableIndex,
-    syntax.wordLengths,
-    syntax.scaleFactorIndices
-  )
-  allocation.pack(sink)
+  const groupCount = syntax.spectrumGroupCount
+  if (!Number.isInteger(groupCount) || groupCount < 1 || groupCount > 32) {
+    throw new RangeError('ATRAC3 spectrum group count must be in 1..32')
+  }
+  const wordLengths = syntax.wordLengths
+  const scaleFactors = syntax.scaleFactorIndices
+  const quantizedSpectrum = syntax.quantizedSpectrum
+  sink.write(groupCount - 1, 5)
+  sink.write(syntax.spectrumTableIndex & 1, 1)
+  for (let band = 0; band < groupCount; band++) {
+    sink.write(wordLengths[band] ?? 0, 3)
+  }
+  for (let band = 0; band < groupCount; band++) {
+    if ((wordLengths[band] ?? 0) !== 0) {
+      sink.write(scaleFactors[band] ?? 0, 6)
+    }
+  }
   const family = HUFFMAN_FAMILIES[syntax.spectrumTableIndex]
-  for (let band = 0; band < allocation.groupCount; band++) {
-    const wordLength = allocation.wordLengths[band]
+  for (let band = 0; band < groupCount; band++) {
+    const wordLength = wordLengths[band] ?? 0
     if (wordLength === 0) continue
     const start = QUANTIZATION_UNIT_OFFSETS[band]
     const end = QUANTIZATION_UNIT_OFFSETS[band + 1]
-    const values = syntax.quantizedSpectrum?.subarray(start, end)
-    if (!values || values.length !== end - start) {
+    if (!quantizedSpectrum || quantizedSpectrum.length < end) {
       throw new RangeError('ATRAC3 quantized spectrum storage is incomplete')
     }
-    writeHuffman(family[wordLength], values, sink)
+    writeHuffman(
+      family[wordLength],
+      quantizedSpectrum,
+      sink,
+      end - start,
+      start
+    )
   }
 }
 
@@ -154,7 +162,7 @@ function writeSpectrum(syntax, sink) {
  */
 function writeSoundUnit(syntax, sink) {
   writeHeader(syntax, sink)
-  packGainRecords(syntax.gainRecords.slice(0, syntax.componentGroupCount), sink)
+  packGainRecords(syntax.gainRecords, sink, syntax.componentGroupCount)
   writeToneComponents(syntax, sink)
   writeSpectrum(syntax, sink)
 }
@@ -167,9 +175,8 @@ function writeSoundUnit(syntax, sink) {
  */
 export function countSoundUnitFixedBits(syntax) {
   const sink = new BitCounter()
-  validateUnitCount(syntax.componentGroupCount)
   writeHeader(syntax, sink)
-  packGainRecords(syntax.gainRecords.slice(0, syntax.componentGroupCount), sink)
+  packGainRecords(syntax.gainRecords, sink, syntax.componentGroupCount)
   return sink.bitPosition
 }
 

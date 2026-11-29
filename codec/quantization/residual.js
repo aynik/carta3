@@ -12,12 +12,13 @@ import { residualBandRange } from '../core/geometry.js'
 import { float32FromBits, float32ToBits } from '../utils.js'
 
 /**
- * Validate one residual quantizer configuration.
+ * Validate one residual mode and scale-factor syntax pair.
  *
  * @param {number} mode Residual quantization mode.
  * @param {number} scaleFactor Six-bit scale-factor index.
+ * @returns {void}
  */
-function validateResidualQuantizer(mode, scaleFactor) {
+export function validateResidualSyntax(mode, scaleFactor) {
   if (!Number.isInteger(mode) || mode < 1 || mode > 7) {
     throw new RangeError('Invalid ATRAC3 residual quantization mode')
   }
@@ -86,7 +87,7 @@ export function quantizeResidualSymbols(
   output
 ) {
   const range = residualBandRange(source, band)
-  validateResidualQuantizer(mode, scaleFactor)
+  validateResidualSyntax(mode, scaleFactor)
   if (!(output instanceof Int32Array) || output.length < range.end) {
     throw new RangeError('Invalid ATRAC3 residual symbol storage')
   }

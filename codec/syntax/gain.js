@@ -4,6 +4,8 @@ import {
   GAIN_LEVEL_MAX,
   GAIN_LOCATION_MAX,
   GAIN_SLOT_COUNT,
+  PAIR_BLOCK_GAIN_COUNT_WORD,
+  PAIR_BLOCK_GAIN_LEVEL_OFFSET,
 } from '../core/constants.js'
 import { GainRecord } from '../state/gain.js'
 
@@ -60,10 +62,12 @@ export function gainRecordBits(record) {
  *
  * @param {object[]} records
  * @param {object} sink
+ * @param {number} [unitCount] Number of leading transform-unit records to pack.
  * @returns {void}
  */
-export function packGainRecords(records, sink) {
-  for (const record of records) {
+export function packGainRecords(records, sink, unitCount = records.length) {
+  for (let unit = 0; unit < unitCount; unit++) {
+    const record = records[unit]
     if (record.entries < 0 || record.entries > GAIN_SLOT_COUNT) {
       throw new RangeError('ATRAC3 gain point count must be in 0..7')
     }
@@ -71,6 +75,29 @@ export function packGainRecords(records, sink) {
     for (let entry = 0; entry < record.entries; entry++) {
       sink.write(record.levels[entry], 4)
       sink.write(record.locations[entry], 5)
+    }
+  }
+}
+
+/**
+ * Pack gain records directly from layered pair-block word storage.
+ *
+ * @param {Uint32Array[]} pairBlocks Per-subband layered pair-block words.
+ * @param {number} unitCount Active transform-unit count.
+ * @param {object} sink Bit writer or counter.
+ * @returns {void}
+ */
+export function packPairBlockGains(pairBlocks, unitCount, sink) {
+  for (let unit = 0; unit < unitCount; unit++) {
+    const block = pairBlocks[unit]
+    const count = block[PAIR_BLOCK_GAIN_COUNT_WORD]
+    if (count > GAIN_SLOT_COUNT) {
+      throw new RangeError('ATRAC3 gain point count must be in 0..7')
+    }
+    sink.write(count, 3)
+    for (let entry = 0; entry < count; entry++) {
+      sink.write(block[PAIR_BLOCK_GAIN_LEVEL_OFFSET + entry], 4)
+      sink.write(block[entry], 5)
     }
   }
 }

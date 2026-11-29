@@ -13,7 +13,11 @@ import {
 } from '../core/constants.js'
 import { resolveProfile } from '../core/profiles.js'
 
-/** Shared current/prior decoder header history. */
+/**
+ * Shared current/prior decoder header history.
+ *
+ * @nativeStable Own data descriptors and field order stay fixed after construction.
+ */
 class DecoderHeaderState {
   /**
    * Derive initial header history from one resolved profile.
@@ -81,7 +85,11 @@ class DecoderHeaderState {
   }
 }
 
-/** Fixed-capacity sentinel-terminated decoded gain-pair table. */
+/**
+ * Fixed-capacity sentinel-terminated decoded gain-pair table.
+ *
+ * @nativeStable Own data descriptors and field order stay fixed after construction.
+ */
 class GainPairTable {
   /** Allocate an inactive table with an explicit terminal sentinel. */
   constructor() {
@@ -117,7 +125,11 @@ class GainPairTable {
   }
 }
 
-/** Persistent inverse-transform and synthesis history for one channel. */
+/**
+ * Persistent inverse-transform and synthesis history for one channel.
+ *
+ * @nativeStable Own data descriptors and field order stay fixed after construction.
+ */
 export class DecoderChannelHistory {
   /** Allocate compact transform, synthesis, and gain-table history. */
   constructor() {
@@ -186,7 +198,11 @@ export class DecoderChannelHistory {
   }
 }
 
-/** Frame-owned native inverse-transform and synthesis work for one channel. */
+/**
+ * Frame-owned native inverse-transform and synthesis work for one channel.
+ *
+ * @nativeStable Own data descriptors and field order stay fixed after construction.
+ */
 export class DecoderChannelWork {
   /** Allocate one reusable complete synthesis image and staged histories. */
   constructor() {
@@ -203,7 +219,11 @@ export class DecoderChannelWork {
   }
 }
 
-/** Validated current-frame joint header pending chronological publication. */
+/**
+ * Validated current-frame joint header pending chronological publication.
+ *
+ * @nativeStable Own data descriptors and field order stay fixed after construction.
+ */
 class PendingJointHeader {
   /** Allocate fixed storage for one parsed shared-layout header. */
   constructor() {
@@ -213,7 +233,11 @@ class PendingJointHeader {
   }
 }
 
-/** Complete current-frame joint-stereo signal decision. */
+/**
+ * Complete current-frame joint-stereo signal decision.
+ *
+ * @nativeStable Own data descriptors and field order stay fixed after construction.
+ */
 class JointStereoMix {
   /** Allocate fixed previous/current gain and pair scale vectors. */
   constructor() {
@@ -226,7 +250,11 @@ class JointStereoMix {
   }
 }
 
-/** Complete profile-bound persistent decoder state. */
+/**
+ * Complete profile-bound persistent decoder state.
+ *
+ * @nativeStable Own data descriptors and field order stay fixed after construction.
+ */
 export class DecoderState {
   /**
    * Create complete state for one resolved profile.
@@ -288,7 +316,11 @@ export class DecoderState {
   }
 }
 
-/** Parsed channel syntax for one frame. */
+/**
+ * Parsed channel syntax for one frame.
+ *
+ * @nativeStable Own data descriptors and field order stay fixed after construction.
+ */
 class DecodedChannelFrame {
   /** Allocate empty syntax tables and run metadata. */
   constructor() {
@@ -312,7 +344,11 @@ class DecodedChannelFrame {
   }
 }
 
-/** Detached decoder transaction and values carried between pipeline stages. */
+/**
+ * Detached decoder transaction and values carried between pipeline stages.
+ *
+ * @nativeStable Own data descriptors and field order stay fixed after construction.
+ */
 export class DecoderFrameState {
   /** Allocate profile-neutral frame storage populated when decoding starts. */
   constructor() {

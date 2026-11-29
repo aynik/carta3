@@ -2,7 +2,11 @@
 
 import { CHANNEL_SYNC, SPECTRUM_GROUPS } from '../core/constants.js'
 
-/** Independent-channel sound-unit header syntax. */
+/**
+ * Independent-channel sound-unit header syntax.
+ *
+ * @nativeStable Own data descriptors and field order stay fixed after construction.
+ */
 export class IndependentChannelHeader {
   /**
    * Create an independent header from its two-bit unit mode.
@@ -60,7 +64,11 @@ export class IndependentChannelHeader {
   }
 }
 
-/** Shared-layout joint-stereo header syntax. */
+/**
+ * Shared-layout joint-stereo header syntax.
+ *
+ * @nativeStable Own data descriptors and field order stay fixed after construction.
+ */
 export class JointStereoHeader {
   /**
    * Preserve the two raw shared-layout header bytes.
@@ -126,7 +134,11 @@ export class JointStereoHeader {
   }
 }
 
-/** Spectrum allocation syntax for one sound unit. */
+/**
+ * Spectrum allocation syntax for one sound unit.
+ *
+ * @nativeStable Own data descriptors and field order stay fixed after construction.
+ */
 export class SpectrumAllocation {
   /**
    * Normalize one spectrum allocation into fixed-capacity syntax arrays.
@@ -151,7 +163,7 @@ export class SpectrumAllocation {
       this.wordLengths[band] = wordLength
       if (wordLength !== 0) {
         this.scaleFactors[band] = scaleFactors[band] ?? 0
-        this.scaleFactorMask = (this.scaleFactorMask | (2 ** band)) >>> 0
+        this.scaleFactorMask = (this.scaleFactorMask | (1 << band)) >>> 0
       }
     }
   }
@@ -194,7 +206,7 @@ export class SpectrumAllocation {
       sink.write(this.wordLengths[band], 3)
     }
     for (let band = 0; band < this.groupCount; band++) {
-      if ((this.scaleFactorMask & (2 ** band)) !== 0) {
+      if ((this.scaleFactorMask & ((1 << band) >>> 0)) !== 0) {
         sink.write(this.scaleFactors[band], 6)
       }
     }
@@ -204,13 +216,17 @@ export class SpectrumAllocation {
   get packedBits() {
     let active = 0
     for (let band = 0; band < this.groupCount; band++) {
-      if ((this.scaleFactorMask & (2 ** band)) !== 0) active++
+      if ((this.scaleFactorMask & ((1 << band) >>> 0)) !== 0) active++
     }
     return 6 + this.groupCount * 3 + active * 6
   }
 }
 
-/** Tone-section header syntax. */
+/**
+ * Tone-section header syntax.
+ *
+ * @nativeStable Own data descriptors and field order stay fixed after construction.
+ */
 export class ToneSectionHeader {
   /**
    * Create a tone-section header, forcing mode zero when empty.
@@ -249,7 +265,11 @@ export class ToneSectionHeader {
   }
 }
 
-/** Tone-region header syntax. */
+/**
+ * Tone-region header syntax.
+ *
+ * @nativeStable Own data descriptors and field order stay fixed after construction.
+ */
 export class ToneRegionHeader {
   /**
    * Create one tone-region descriptor for the active channel count.
@@ -305,7 +325,11 @@ export class ToneRegionHeader {
   }
 }
 
-/** Tone-list count syntax. */
+/**
+ * Tone-list count syntax.
+ *
+ * @nativeStable Own data descriptors and field order stay fixed after construction.
+ */
 export class ToneListCount {
   /**
    * Create a three-bit tone list count.
@@ -337,7 +361,11 @@ export class ToneListCount {
   }
 }
 
-/** Tone-item header syntax. */
+/**
+ * Tone-item header syntax.
+ *
+ * @nativeStable Own data descriptors and field order stay fixed after construction.
+ */
 export class ToneItemHeader {
   /**
    * Create one tone item's scale-factor and start-position header.
