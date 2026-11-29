@@ -16,7 +16,7 @@ import {
   SUBBAND_COUNT,
 } from '../../core/constants.js'
 import { reconstructGainPairSignal } from '../../signal/gain.js'
-import { bandGainOffset } from '../../signal/bands.js'
+import { bandGainOffset } from '../../core/geometry.js'
 import { absoluteMaximum } from '../../utils.js'
 
 /**
@@ -155,9 +155,7 @@ function detectGainCandidates(
   }
 
   fillAbsMaxChunks(maxima, 0, 4, groupMaxima)
-  const canDetectReleases =
-    previousRecord.entries > 0 ||
-    candidates.slice(0, 32).some((item) => item.detected)
+  const canDetectReleases = previousRecord.entries > 0 || detectedCount > 0
   if (canDetectReleases) {
     let currentMax = maxima[63]
     for (let index = 15; index >= 8; index--) {

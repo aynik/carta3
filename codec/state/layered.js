@@ -26,7 +26,6 @@ import {
   TONE_HISTORY_WORD,
   QMF_ANALYSIS_HISTORY_FLOATS,
 } from '../core/constants.js'
-import { float32FromBits, float32ToBits } from '../utils.js'
 
 /**
  * Persistent gain evidence for one layered pair block.
@@ -140,10 +139,12 @@ export class LayerWork {
   /** Allocate frame work with stable product and history identities. */
   constructor() {
     this.spectrum = new Float32Array(FRAME_SAMPLES)
+    this.spectrumBits = new Uint32Array(this.spectrum.buffer)
     this.windowMatrix = new Uint32Array(LAYER_MATRIX_WORDS)
     this.gainHistory = new Uint32Array(LAYER_MATRIX_WORDS)
     this.transformHistory = new Uint32Array(LAYER_MATRIX_WORDS)
     this.qmfHistory = new Float32Array(QMF_ANALYSIS_HISTORY_FLOATS)
+    this.qmfHistoryBits = new Uint32Array(this.qmfHistory.buffer)
     this.pairBlocks = Array.from(
       { length: SUBBAND_COUNT },
       () => new Uint32Array(PAIR_BLOCK_WORDS)
@@ -164,17 +165,11 @@ export class LayerWork {
     if (words.length < LAYER_WORDS) {
       throw new RangeError('ATRAC3 layered word image has invalid geometry')
     }
-    const spectrum = this.spectrum
-    const qmfHistory = this.qmfHistory
-    for (let index = 0; index < FRAME_SAMPLES; index++) {
-      words[index] = float32ToBits(spectrum[index])
-    }
+    words.set(this.spectrumBits, 0)
     words.set(this.windowMatrix, LAYER_WINDOW_MATRIX_OFFSET)
     words.set(this.gainHistory, LAYER_GAIN_HISTORY_OFFSET)
     words.set(this.transformHistory, LAYER_TRANSFORM_HISTORY_OFFSET)
-    for (let index = 0; index < QMF_ANALYSIS_HISTORY_FLOATS; index++) {
-      words[LAYER_QMF_HISTORY_OFFSET + index] = float32ToBits(qmfHistory[index])
-    }
+    words.set(this.qmfHistoryBits, LAYER_QMF_HISTORY_OFFSET)
     for (let block = 0; block < SUBBAND_COUNT; block++) {
       words.set(
         this.pairBlocks[block],
@@ -198,11 +193,7 @@ export class LayerWork {
     if (words.length < LAYER_WORDS) {
       throw new RangeError('ATRAC3 layered word image has invalid geometry')
     }
-    const spectrum = this.spectrum
-    const qmfHistory = this.qmfHistory
-    for (let index = 0; index < FRAME_SAMPLES; index++) {
-      spectrum[index] = float32FromBits(words[index])
-    }
+    this.spectrumBits.set(words.subarray(0, FRAME_SAMPLES))
     this.windowMatrix.set(
       words.subarray(
         LAYER_WINDOW_MATRIX_OFFSET,
@@ -221,11 +212,12 @@ export class LayerWork {
         LAYER_TRANSFORM_HISTORY_OFFSET + LAYER_MATRIX_WORDS
       )
     )
-    for (let index = 0; index < QMF_ANALYSIS_HISTORY_FLOATS; index++) {
-      qmfHistory[index] = float32FromBits(
-        words[LAYER_QMF_HISTORY_OFFSET + index]
+    this.qmfHistoryBits.set(
+      words.subarray(
+        LAYER_QMF_HISTORY_OFFSET,
+        LAYER_QMF_HISTORY_OFFSET + QMF_ANALYSIS_HISTORY_FLOATS
       )
-    }
+    )
     for (let block = 0; block < SUBBAND_COUNT; block++) {
       const base = PAIR_BLOCK_BASE_WORD + block * PAIR_BLOCK_WORDS
       this.pairBlocks[block].set(words.subarray(base, base + PAIR_BLOCK_WORDS))

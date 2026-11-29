@@ -33,6 +33,7 @@ import {
   BITSTREAM_PADDING_BYTES,
 } from '../core/constants.js'
 import { selectEncoderMode } from '../core/profiles.js'
+import { bandMdctOffset } from '../core/geometry.js'
 import {
   LAYER_BAND_OFFSETS,
   LAYER_PROFILE_CONFIGURATION,
@@ -162,12 +163,7 @@ export class EncoderChannelBlock {
     destination.componentMode = this.componentMode
     destination.spectrumTableIndex = this.spectrumTableIndex
     for (let band = 0; band < SUBBAND_COUNT; band++) {
-      const target = destination.gainRecords[band]
-      const record = this.gainRecords[band]
-      target.entries = record.entries
-      target.locations.set(record.locations)
-      target.levels.set(record.levels)
-      target.peakHistory = record.peakHistory
+      this.gainRecords[band].copyTo(destination.gainRecords[band])
     }
     destination.toneEntryIndex = this.toneEntryIndex
     copyToneList(this.toneEntries, destination.toneEntries)
@@ -193,10 +189,7 @@ export class EncoderChannelBlock {
     this.scaleFactorIndices.fill(0)
     this.quantizedSpectrum.fill(0)
     for (const record of this.gainRecords) {
-      record.entries = 0
-      record.locations.fill(0)
-      record.levels.fill(0)
-      record.peakHistory = 0
+      record.reset()
     }
     this.toneEntryIndex = 0
     this.toneEntries.length = 0
@@ -238,10 +231,7 @@ export class IndependentChannelHistory {
     this.referenceCarry.fill(0)
     this.qmfDelays.fill(0)
     for (const record of this.gainRecords) {
-      record.entries = 0
-      record.locations.fill(0)
-      record.levels.fill(0)
-      record.peakHistory = 0
+      record.reset()
     }
     return this
   }
@@ -550,6 +540,7 @@ export class EncoderFrameState {
     this._layerWords = null
     this._layeredSymbols = null
     this._analysisWork = null
+    this._bandHalves = null
     this._channelBlocks = null
     this._soundUnitCandidates = null
     this._spectra = null
@@ -622,6 +613,19 @@ export class EncoderFrameState {
       )
     }
     return this._analysisWork
+  }
+
+  /** @returns {Float32Array[][]} Pre-sliced MDCT subband views into `analysisWork`. */
+  get bandHalves() {
+    if (this._bandHalves === null) {
+      this._bandHalves = this.analysisWork.map((work) =>
+        Array.from({ length: SUBBAND_COUNT }, (_, band) => {
+          const offset = bandMdctOffset(band)
+          return work.subarray(offset, offset + BAND_PART_FLOATS)
+        })
+      )
+    }
+    return this._bandHalves
   }
 
   /** @returns {EncoderChannelBlock[]} Independent channel syntax blocks. */

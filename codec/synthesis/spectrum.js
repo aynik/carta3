@@ -4,6 +4,7 @@ import {
   DECODER_MAX_UNITS,
   DECODER_SPECTRAL_LINES_PER_UNIT,
   DECODER_SPECTRUM_FLOATS_PER_UNIT,
+  FRAME_SAMPLES,
   HALF_FRAME_SAMPLES,
   RESIDUAL_DELAY_SAMPLES,
   SUBBAND_COUNT,
@@ -17,23 +18,13 @@ import { inverseMdct256 } from '../signal/mdct.js'
 import { float32Subtract } from '../utils.js'
 
 /**
- * Read one field from the interleaved inverse-transform coefficient table.
- *
- * @param {number} index Coefficient row.
- * @param {number} field Field within the row.
- * @returns {number} Requested coefficient.
- */
-function coefficient(index, field) {
-  return INVERSE_TRANSFORM_COEFFICIENTS[index * SUBBAND_COUNT + field]
-}
-
-/**
  * Inverse-transform one spectral unit and update its overlap history.
  *
  * @param {Float32Array} spectrum Mutable reconstructed spectrum.
  * @param {number} blockIndex Interleaved subband index.
  * @param {number} gainIndex Initial transform scale selector.
  * @param {object} synthesis Transaction-staged decoder channel state.
+ * @nativeUnchecked Buffers are validated before the fixed 128-row synthesis loop.
  */
 export function inverseMdctBlock(spectrum, blockIndex, gainIndex, synthesis) {
   if (
@@ -64,33 +55,76 @@ export function inverseMdctBlock(spectrum, blockIndex, gainIndex, synthesis) {
 
   const synthesisBase = RESIDUAL_DELAY_SAMPLES + blockIndex
   const gain = INVERSE_TRANSFORM_SCALES[gainIndex]
+  const overlap = synthesis.overlap[blockIndex]
+  const synthesisBuffer = synthesis.synthesisBuffer
   for (
     let tableIndex = 0;
     tableIndex < DECODER_SPECTRUM_FLOATS_PER_UNIT;
     tableIndex++
   ) {
     const reorder = TRANSFORM_REORDER_INDICES[tableIndex]
+    const coeffBase = reorder * SUBBAND_COUNT
+    const c0 = INVERSE_TRANSFORM_COEFFICIENTS[coeffBase]
+    const c1 = INVERSE_TRANSFORM_COEFFICIENTS[coeffBase + 1]
+    const c2 = INVERSE_TRANSFORM_COEFFICIENTS[coeffBase + 2]
+    const c3 = INVERSE_TRANSFORM_COEFFICIENTS[coeffBase + 3]
     const source = tableIndex * 2
-    const first = Number(spectrum[source])
-    const second = Number(spectrum[source + 1])
+    const first = spectrum[source]
+    const second = spectrum[source + 1]
     const difference = first - second
-    const scaledSum = Number(coefficient(reorder, 3)) * second
-    const previous = Number(synthesis.overlap[blockIndex][reorder])
-    const rotatedDifference =
-      (difference - scaledSum) * Number(gain) * Number(coefficient(reorder, 2))
+    const scaledSum = c3 * second
+    const previous = overlap[reorder]
+    const rotatedDifference = (difference - scaledSum) * gain * c2
     const lowerOutput =
       synthesisBase +
       (DECODER_SPECTRUM_FLOATS_PER_UNIT - 1 - reorder) * SUBBAND_COUNT
     const upperOutput =
       synthesisBase + reorder * SUBBAND_COUNT + HALF_FRAME_SAMPLES
-    synthesis.synthesisBuffer[lowerOutput] = Math.fround(
-      previous - Number(coefficient(reorder, 0)) * rotatedDifference
+    synthesisBuffer[lowerOutput] = Math.fround(
+      previous - c0 * rotatedDifference
     )
-    synthesis.synthesisBuffer[upperOutput] = Math.fround(
-      Number(coefficient(reorder, 0)) * previous + rotatedDifference
+    synthesisBuffer[upperOutput] = Math.fround(
+      c0 * previous + rotatedDifference
     )
-    synthesis.overlap[blockIndex][reorder] = Math.fround(
-      (difference + scaledSum) * Number(coefficient(reorder, 1))
-    )
+    overlap[reorder] = Math.fround((difference + scaledSum) * c1)
   }
+}
+
+/**
+ * Synthesize all active transform units for one channel and zero inactive tails.
+ *
+ * @param {object} channel Staged decoder channel state.
+ * @param {object} decoded Parsed channel syntax for the current frame.
+ * @param {Float32Array} channelSpectrum Reconstructed 1024-line spectrum.
+ * @returns {number} Active transform-unit count for gain synthesis.
+ */
+export function synthesizeChannelSpectrum(channel, decoded, channelSpectrum) {
+  const currentBlockCount = decoded.coefficientBlocks
+  const blockCount = Math.max(currentBlockCount, channel.previousBlockCount)
+  channel.previousBlockCount = currentBlockCount
+  channel.synthesisBuffer.copyWithin(
+    0,
+    FRAME_SAMPLES,
+    FRAME_SAMPLES + RESIDUAL_DELAY_SAMPLES
+  )
+  const activeBlocks = Math.min(blockCount, DECODER_MAX_UNITS)
+  for (let unit = 0; unit < activeBlocks; unit++) {
+    const spectrumOffset = unit * DECODER_SPECTRAL_LINES_PER_UNIT
+    const spectrum = channelSpectrum.subarray(
+      spectrumOffset,
+      spectrumOffset + DECODER_SPECTRAL_LINES_PER_UNIT
+    )
+    inverseMdctBlock(spectrum, unit, decoded.pairTables[unit].gains[0], channel)
+  }
+  for (let unit = activeBlocks; unit < DECODER_MAX_UNITS; unit++) {
+    channel.overlap[unit].fill(0)
+    for (
+      let sample = unit;
+      sample < FRAME_SAMPLES;
+      sample += DECODER_MAX_UNITS
+    ) {
+      channel.synthesisBuffer[RESIDUAL_DELAY_SAMPLES + sample] = 0
+    }
+  }
+  return activeBlocks
 }

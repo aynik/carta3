@@ -46,8 +46,8 @@ export function transformLayeredMdct(transform) {
     throw new RangeError('ATRAC3 layered MDCT matrix has invalid geometry')
   }
   let blockBase = 0
-  for (let index = -LAYER_MDCT_ROWS; index < 0; index += 2) {
-    const scale = ANALYSIS_ROTATION_SCALES[index + LAYER_MDCT_ROWS + 1]
+  for (let index = 0; index < LAYER_MDCT_ROWS; index += 2) {
+    const scale = ANALYSIS_ROTATION_SCALES[index + 1]
     let laneOffset = blockBase
     for (let lane = 0; lane < SUBBAND_COUNT; lane++) {
       const fourth = transform[laneOffset + 12]
@@ -75,10 +75,10 @@ export function transformLayeredMdct(transform) {
   }
 
   for (let span = SUBBAND_COUNT; span !== LAYER_MDCT_ROWS; span *= 2) {
-    let phase = (span >> 1) - LAYER_MDCT_ROWS
+    let phase = span >> 1
     let base = 0
-    while (phase < 1) {
-      const scale = ANALYSIS_ROTATION_SCALES[LAYER_MDCT_ROWS + phase]
+    while (phase < LAYER_MDCT_ROWS) {
+      const scale = ANALYSIS_ROTATION_SCALES[phase]
       const limit = base + span * SUBBAND_COUNT
       while (base !== limit) {
         let upperSecond = base + span * SUBBAND_COUNT + SUBBAND_COUNT
@@ -320,15 +320,12 @@ export function inverseMdct256(spectrum) {
   for (let lower = 0; lower < DECODER_SPECTRUM_FLOATS_PER_UNIT; lower++) {
     const upperIndex = lower + DECODER_SPECTRUM_FLOATS_PER_UNIT
     const lowerValue = spectrum[lower]
-    const upper = spectrum[upperIndex]
-    spectrum[upperIndex] = float32Subtract(
-      lowerValue,
-      float32Multiply(upper, SPECTRUM_RECONSTRUCTION_SCALE)
+    const scaledUpper = float32Multiply(
+      spectrum[upperIndex],
+      SPECTRUM_RECONSTRUCTION_SCALE
     )
-    spectrum[lower] = float32Add(
-      lowerValue,
-      float32Multiply(upper, SPECTRUM_RECONSTRUCTION_SCALE)
-    )
+    spectrum[upperIndex] = float32Subtract(lowerValue, scaledUpper)
+    spectrum[lower] = float32Add(lowerValue, scaledUpper)
   }
 
   let step = DECODER_SPECTRUM_FLOATS_PER_UNIT / 2

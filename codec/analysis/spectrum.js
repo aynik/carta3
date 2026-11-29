@@ -89,14 +89,20 @@ export function transformMdctSubband(
 }
 
 /**
- * Transform four already-prepared windows into one 1024-line spectrum.
+ * Transform selected already-prepared windows into one 1024-line spectrum.
  *
  * @param {Float32Array} windows Four contiguous 512-sample time windows.
  * @param {Float32Array} spectrum Destination for four 256-line spectra.
  * @param {object} scratch Reusable MDCT work buffers.
+ * @param {number} [bandMask=0x0f] Four-bit mask of subbands to transform.
  * @returns {Float32Array} The completed `spectrum`.
  */
-export function writeIndependentMdctOutputs(windows, spectrum, scratch) {
+export function writeIndependentMdctOutputs(
+  windows,
+  spectrum,
+  scratch,
+  bandMask = 0x0f
+) {
   if (
     windows?.length < SUBBAND_COUNT * GAIN_SCALE_SAMPLES ||
     spectrum?.length < SUBBAND_COUNT * BAND_PART_FLOATS
@@ -104,6 +110,7 @@ export function writeIndependentMdctOutputs(windows, spectrum, scratch) {
     throw new RangeError('ATRAC3 prepared MDCT has invalid geometry')
   }
   for (let band = 0; band < SUBBAND_COUNT; band++) {
+    if ((bandMask & (1 << band)) === 0) continue
     transformMdctSubband(
       windows.subarray(
         band * GAIN_SCALE_SAMPLES,
@@ -138,7 +145,6 @@ function prepareLayeredMdct(words, transform, initialGainScales) {
     initialGainScales[unit] = ANALYSIS_POWER_OF_TWO_SCALES[gainIndex]
   }
 
-  transform.fill(0)
   for (let row = 0; row < LAYER_MDCT_ROWS; row++) {
     const reorderedRow = TRANSFORM_REORDER_INDICES[row]
     const twiddleBase = reorderedRow * SUBBAND_COUNT
@@ -146,6 +152,7 @@ function prepareLayeredMdct(words, transform, initialGainScales) {
     const twiddle2 = ANALYSIS_TWIDDLES[twiddleBase + 1]
     const twiddle3 = ANALYSIS_TWIDDLES[twiddleBase + 2]
     const twiddle0 = ANALYSIS_TWIDDLES[twiddleBase + 3]
+    const rowBase = row * LAYER_MDCT_ROW_WORDS
     for (let lane = 0; lane < SUBBAND_COUNT; lane++) {
       const historyIndex = lane + row * SUBBAND_COUNT
       const previousValue = float32FromBits(
@@ -165,10 +172,9 @@ function prepareLayeredMdct(words, transform, initialGainScales) {
       words[LAYER_TRANSFORM_HISTORY_OFFSET + historyIndex] = float32ToBits(
         (reorderedValue * twiddle1 - mirroredValue) * twiddle2
       )
-      const signedOffset = lane + (row - LAYER_MDCT_ROWS) * LAYER_MDCT_ROW_WORDS
       const side = (rotatedSum - weightedHistory) * twiddle0
       const main = rotatedSum + weightedHistory + side
-      const index = LAYER_WINDOW_MATRIX_OFFSET + signedOffset
+      const index = rowBase + lane
       transform[index + SUBBAND_COUNT] = side
       transform[index] = main
     }

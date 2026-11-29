@@ -1,35 +1,27 @@
 /**
- * Carta3 Audio Codec - Quadrature-mirror filter kernels.
+ * Carta3 Audio Codec - Four-band QMF analysis cascades.
  *
  * Every encoder profile uses the same cascaded 48-tap analysis transform with
- * three independent delay lines. The low-rate decoder retains its native
- * synthesis realization until that transform is independently decomposed.
+ * three independent delay lines.
  */
 
 import {
   ANALYSIS_WORK_FLOATS,
   BAND_PART_FLOATS,
-  BAND_STRIDE_FLOATS,
   FRAME_SAMPLES,
   HIGH_HISTORY_OFFSET,
   LAYERED_QMF_ANALYSIS_SCALE,
-  LAYERED_QMF_SYNTHESIS_CARRY_OFFSET,
-  LAYERED_QMF_SYNTHESIS_CURSOR_OFFSET,
-  LAYERED_QMF_SYNTHESIS_HISTORY_OFFSET,
-  LAYERED_QMF_SYNTHESIS_LAST_TAP,
-  LAYERED_QMF_SYNTHESIS_MIRROR_INDEX,
   LOW_HISTORY_OFFSET,
   QMF_ANALYSIS_DELAY_SAMPLES,
   QMF_ANALYSIS_HISTORY_FLOATS,
   QMF_HIGH_DELAY_OFFSET,
   QMF_LOW_DELAY_OFFSET,
   QMF_ROOT_DELAY_OFFSET,
-  QMF_SYNTHESIS_HISTORY_FLOATS,
   ROOT_HISTORY_OFFSET,
   SUBBAND_COUNT,
 } from '../core/constants.js'
-import { SYNTHESIS_QMF_CURVE, SYNTHESIS_QMF_LEAD_TAP } from '../core/tables.js'
-import { analyzeQmf } from './qmf.js'
+import { bandGainOffset, bandSplitOffset } from '../core/geometry.js'
+import { analyzeQmf } from '../signal/qmf.js'
 
 /**
  * Apply one reusable two-band QMF stage and publish its updated delay line.
@@ -80,36 +72,6 @@ function analyzeQmfCascade(
   analyzeQmfPair(pcm, scratch.firstLow, scratch.firstHigh, rootHistory, scratch)
   analyzeQmfPair(scratch.firstLow, bands[0], bands[1], lowHistory, scratch)
   analyzeQmfPair(scratch.firstHigh, bands[3], bands[2], highHistory, scratch)
-}
-
-/**
- * Locate a subband's oldest gain-analysis half in the 132 kbps work image.
- *
- * @param {number} subband Subband index from zero through three.
- * @returns {number} Float offset in the analysis work image.
- */
-export function bandGainOffset(subband) {
-  return subband * BAND_STRIDE_FLOATS
-}
-
-/**
- * Locate a subband's middle MDCT half in the 132 kbps work image.
- *
- * @param {number} subband Subband index from zero through three.
- * @returns {number} Float offset in the analysis work image.
- */
-export function bandMdctOffset(subband) {
-  return bandGainOffset(subband) + BAND_PART_FLOATS
-}
-
-/**
- * Locate a subband's newest QMF half in the 132 kbps work image.
- *
- * @param {number} subband Subband index from zero through three.
- * @returns {number} Float offset in the analysis work image.
- */
-export function bandSplitOffset(subband) {
-  return bandGainOffset(subband) + 2 * BAND_PART_FLOATS
 }
 
 /**
@@ -236,105 +198,4 @@ export function analyzeLayeredQmfChannel(pcm, spectrum, history, qmfScratch) {
     }
   }
   return spectrum
-}
-
-/**
- * Fold four interleaved decoded bands through the low-rate synthesis QMF.
- *
- * @param {object} channel Decoder channel state containing synthesis history.
- * @returns {Float32Array} One reconstructed PCM frame view.
- * @nativeUnchecked Buffers have the fixed geometry owned by the channel state.
- */
-export function synthesizeQmfChannel(channel) {
-  const work = channel.synthesisBuffer
-  const leadTap = Number(SYNTHESIS_QMF_LEAD_TAP)
-  for (let frameOffset = 0; frameOffset < FRAME_SAMPLES; frameOffset += 4) {
-    let evenDifference =
-      Number(work[frameOffset + QMF_SYNTHESIS_HISTORY_FLOATS]) -
-      Number(work[frameOffset + QMF_SYNTHESIS_HISTORY_FLOATS + 1])
-    let evenSum =
-      Number(work[frameOffset + QMF_SYNTHESIS_HISTORY_FLOATS]) +
-      Number(work[frameOffset + QMF_SYNTHESIS_HISTORY_FLOATS + 1])
-    let oddSum =
-      Number(work[frameOffset + QMF_SYNTHESIS_HISTORY_FLOATS + 3]) +
-      Number(work[frameOffset + QMF_SYNTHESIS_HISTORY_FLOATS + 2])
-    work[frameOffset + QMF_SYNTHESIS_HISTORY_FLOATS] =
-      Math.fround(evenDifference)
-    evenDifference +=
-      Number(work[frameOffset + LAYERED_QMF_SYNTHESIS_CARRY_OFFSET]) * leadTap
-    let oddDifference =
-      Number(work[frameOffset + QMF_SYNTHESIS_HISTORY_FLOATS + 3]) -
-      Number(work[frameOffset + QMF_SYNTHESIS_HISTORY_FLOATS + 2])
-    work[frameOffset + QMF_SYNTHESIS_HISTORY_FLOATS + 3] = Math.fround(oddSum)
-    work[frameOffset + QMF_SYNTHESIS_HISTORY_FLOATS + 1] = Math.fround(evenSum)
-    evenSum =
-      evenSum * leadTap +
-      Number(work[frameOffset + LAYERED_QMF_SYNTHESIS_CARRY_OFFSET + 1])
-    oddSum =
-      oddSum * leadTap +
-      Number(work[frameOffset + LAYERED_QMF_SYNTHESIS_CARRY_OFFSET + 3])
-    work[frameOffset + QMF_SYNTHESIS_HISTORY_FLOATS + 2] =
-      Math.fround(oddDifference)
-    oddDifference +=
-      Number(work[frameOffset + LAYERED_QMF_SYNTHESIS_CARRY_OFFSET + 2]) *
-      leadTap
-
-    let historyOffset = frameOffset + LAYERED_QMF_SYNTHESIS_CURSOR_OFFSET
-    for (let tap = LAYERED_QMF_SYNTHESIS_LAST_TAP; tap >= 0; tap--) {
-      const mirrored = LAYERED_QMF_SYNTHESIS_MIRROR_INDEX - tap
-      oddDifference +=
-        Number(SYNTHESIS_QMF_CURVE[tap + 1]) *
-        Number(work[historyOffset + LAYERED_QMF_SYNTHESIS_HISTORY_OFFSET + 2])
-      evenDifference +=
-        Number(SYNTHESIS_QMF_CURVE[tap + 1]) *
-        Number(work[historyOffset + LAYERED_QMF_SYNTHESIS_HISTORY_OFFSET])
-      evenSum +=
-        Number(SYNTHESIS_QMF_CURVE[mirrored]) *
-        Number(work[historyOffset + LAYERED_QMF_SYNTHESIS_HISTORY_OFFSET + 1])
-      oddSum +=
-        Number(SYNTHESIS_QMF_CURVE[mirrored]) *
-        Number(work[historyOffset + LAYERED_QMF_SYNTHESIS_HISTORY_OFFSET + 3])
-      if (tap !== 0) historyOffset -= 4
-    }
-
-    work[frameOffset + LAYERED_QMF_SYNTHESIS_CARRY_OFFSET + 2] = Math.fround(
-      evenSum - oddSum
-    )
-    let lane2 = evenSum - oddSum + Number(work[frameOffset + 2]) * leadTap
-    work[frameOffset + LAYERED_QMF_SYNTHESIS_CARRY_OFFSET + 1] = Math.fround(
-      evenDifference + oddDifference
-    )
-    let lane1 =
-      (evenDifference + oddDifference) * leadTap + Number(work[frameOffset + 1])
-    let lane0 =
-      Number(work[frameOffset]) * leadTap + evenDifference - oddDifference
-    work[frameOffset + LAYERED_QMF_SYNTHESIS_CARRY_OFFSET] = Math.fround(
-      evenDifference - oddDifference
-    )
-    let lane3 = (oddSum + evenSum) * leadTap + Number(work[frameOffset + 3])
-    work[frameOffset + LAYERED_QMF_SYNTHESIS_CARRY_OFFSET + 3] = Math.fround(
-      oddSum + evenSum
-    )
-
-    for (let tap = LAYERED_QMF_SYNTHESIS_LAST_TAP; tap >= 0; tap--) {
-      const mirrored = LAYERED_QMF_SYNTHESIS_MIRROR_INDEX - tap
-      lane2 +=
-        Number(SYNTHESIS_QMF_CURVE[tap + 1]) *
-        Number(work[frameOffset + tap * 2 + 4])
-      lane0 +=
-        Number(SYNTHESIS_QMF_CURVE[tap + 1]) *
-        Number(work[frameOffset + tap * 2 + 2])
-      lane1 +=
-        Number(SYNTHESIS_QMF_CURVE[mirrored]) *
-        Number(work[frameOffset + tap * 2 + 3])
-      lane3 +=
-        Number(SYNTHESIS_QMF_CURVE[mirrored]) *
-        Number(work[frameOffset + tap * 2 + 5])
-    }
-    work[frameOffset] = Math.fround(lane0)
-    work[frameOffset + 1] = Math.fround(lane1)
-    work[frameOffset + 2] = Math.fround(lane2)
-    work[frameOffset + 3] = Math.fround(lane3)
-  }
-  return work.subarray(0, FRAME_SAMPLES)
 }

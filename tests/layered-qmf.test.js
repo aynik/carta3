@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { analyzeLayeredQmfChannel } from '../codec/signal/bands.js'
+import { analyzeLayeredQmfChannel } from '../codec/analysis/bands.js'
 import { QMF_ANALYSIS_HISTORY_FLOATS } from '../codec/core/constants.js'
 import { QmfAnalysisScratch } from '../codec/state/encoder.js'
 

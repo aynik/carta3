@@ -23,6 +23,7 @@ import {
 const interpolationStep = float32FromBits(INTERPOLATION_STEP_BITS)
 const unity = float32FromBits(UNITY_BITS)
 const half = float32FromBits(HALF_BITS)
+const MODE_WEIGHTS = new Uint8Array([0, 2, 2, 1, 1])
 
 /**
  * Convert one left/right coefficient pair to scaled mid/side form.
@@ -68,15 +69,14 @@ export function applyJointStereoConversion(state, layers) {
   const leftSpectrum = layers[0].spectrum
   /** @type {Float32Array} */
   const rightSpectrum = layers[1].spectrum
-  const modeWeights = [0, 2, 2, 1, 1]
   for (let stream = 0; stream < 4; stream++) {
     const mode = Math.abs(state.slotModes[stream])
     if (stream < state.ratioScaledSlotCount) {
       const hint = state.absoluteModeHints[stream]
-      const currentWeight = modeWeights[mode]
-      const nextWeight = modeWeights[mode + 1]
-      const hintedWeight = modeWeights[hint]
-      const hintedNextWeight = modeWeights[hint + 1]
+      const currentWeight = MODE_WEIGHTS[mode]
+      const nextWeight = MODE_WEIGHTS[mode + 1]
+      const hintedWeight = MODE_WEIGHTS[hint]
+      const hintedNextWeight = MODE_WEIGHTS[hint + 1]
       const selectedRatio = state.selectedRatios[stream]
       const previousRatio = state.transitionStartRatios[stream]
       const scaledRatio = float32Multiply(nextWeight, selectedRatio)
@@ -95,13 +95,14 @@ export function applyJointStereoConversion(state, layers) {
           unity / scale
         )
       }
+      const steadyInverseScale = unity / scaledRatio
       for (let position = 8; position < 0x100; position++) {
         applyCoefficient(
           leftSpectrum,
           rightSpectrum,
           stream + position * 4,
           currentWeight,
-          unity / scaledRatio
+          steadyInverseScale
         )
       }
       continue

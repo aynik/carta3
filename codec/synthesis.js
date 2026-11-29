@@ -1,19 +1,14 @@
 /** Carta3 PCM synthesis stage. */
 
-import {
-  DECODER_MAX_UNITS,
-  DECODER_SPECTRAL_LINES_PER_UNIT,
-  FRAME_SAMPLES,
-  RESIDUAL_DELAY_SAMPLES,
-} from './core/constants.js'
+import { DECODER_MAX_UNITS } from './core/constants.js'
 import { selectDecoderMode } from './core/profiles.js'
 import { applyInverseGainScale } from './signal/gain.js'
 import {
   applyDecoderJointStereoMix,
   prepareDecoderJointStereoMix,
 } from './signal/stereo.js'
-import { inverseMdctBlock } from './synthesis/spectrum.js'
-import { synthesizeQmfChannel } from './signal/bands.js'
+import { synthesizeChannelSpectrum } from './synthesis/spectrum.js'
+import { synthesizeQmfChannel } from './synthesis/bands.js'
 import { pipe } from './utils.js'
 
 /**
@@ -27,45 +22,11 @@ function synthesizeSpectrum(context) {
   const activeBlockCounts = decoderFrame.activeBlockCounts
   return (frame) => {
     for (let channelIndex = 0; channelIndex < 2; channelIndex++) {
-      const channel = decoderFrame.channels[channelIndex]
-      const decoded = frame.decodedChannels[channelIndex]
-      const currentBlockCount = decoded.coefficientBlocks
-      const blockCount = Math.max(currentBlockCount, channel.previousBlockCount)
-      channel.previousBlockCount = currentBlockCount
-      channel.synthesisBuffer.copyWithin(
-        0,
-        FRAME_SAMPLES,
-        FRAME_SAMPLES + RESIDUAL_DELAY_SAMPLES
+      activeBlockCounts[channelIndex] = synthesizeChannelSpectrum(
+        decoderFrame.channels[channelIndex],
+        frame.decodedChannels[channelIndex],
+        frame.spectra[channelIndex]
       )
-      const activeBlocks = Math.min(blockCount, DECODER_MAX_UNITS)
-      activeBlockCounts[channelIndex] = activeBlocks
-      for (let unit = 0; unit < activeBlocks; unit++) {
-        const spectrumOffset = unit * DECODER_SPECTRAL_LINES_PER_UNIT
-        const spectrum = frame.spectra[channelIndex].subarray(
-          spectrumOffset,
-          spectrumOffset + DECODER_SPECTRAL_LINES_PER_UNIT
-        )
-        inverseMdctBlock(
-          spectrum,
-          unit,
-          decoded.pairTables[unit].gains[0],
-          channel
-        )
-      }
-      for (
-        let unit = Math.max(blockCount, 1);
-        unit < DECODER_MAX_UNITS;
-        unit++
-      ) {
-        channel.overlap[unit].fill(0)
-        for (
-          let sample = unit;
-          sample < FRAME_SAMPLES;
-          sample += DECODER_MAX_UNITS
-        ) {
-          channel.synthesisBuffer[RESIDUAL_DELAY_SAMPLES + sample] = 0
-        }
-      }
     }
     frame.activeBlockCounts = activeBlockCounts
     return frame

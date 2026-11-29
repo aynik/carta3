@@ -1,9 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { ANALYSIS_WORK_FLOATS, FRAME_SAMPLES } from '../codec/core/constants.js'
-import {
-  analyzeIndependentQmfChannel,
-  bandSplitOffset,
-} from '../codec/signal/bands.js'
+import { analyzeIndependentQmfChannel } from '../codec/analysis/bands.js'
+import { bandSplitOffset } from '../codec/core/geometry.js'
 import { QmfAnalysisScratch } from '../codec/state/encoder.js'
 
 const bitsView = new DataView(new ArrayBuffer(4))

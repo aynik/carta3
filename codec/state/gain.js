@@ -17,6 +17,19 @@ export class GainRecord {
   }
 
   /**
+   * Reset all coded fields and detector history to neutral zeros.
+   *
+   * @returns {GainRecord} This cleared gain record.
+   */
+  reset() {
+    this.entries = 0
+    this.locations.fill(0)
+    this.levels.fill(0)
+    this.peakHistory = 0
+    return this
+  }
+
+  /**
    * Copy wire-visible fields while preserving destination-local detector state.
    *
    * @param {object} source

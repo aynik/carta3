@@ -1,34 +1,35 @@
 /**
  * Carta3 signal-analysis stage.
  *
- * Stable profile selection chooses one short analysis recipe at construction.
+ * Stable profile selection chooses one flat analysis recipe at construction.
  */
 
-import { selectJointStereoModes, selectJointStereoRatios } from './stereo.js'
+import {
+  analyzeIndependentQmfChannel,
+  analyzeLayeredQmfChannel,
+} from './bands.js'
 import { planGainRecords } from './gain/independent.js'
 import { analyzeLayeredGain } from './gain/layered.js'
+import {
+  writeIndependentMdctOutputs,
+  writeLayeredMdctOutputs,
+} from './spectrum.js'
+import { selectJointStereoModes, selectJointStereoRatios } from './stereo.js'
 import {
   BAND_PART_FLOATS,
   FORWARD_TRANSFORM_CARRY_OFFSET,
   FRAME_SAMPLES,
+  GAIN_SCALE_SAMPLES,
   SUBBAND_COUNT,
   TRANSFORM_CARRY_OFFSET_FLOATS,
 } from '../core/constants.js'
+import { bandMdctOffset } from '../core/geometry.js'
 import { selectEncoderMode } from '../core/profiles.js'
 import {
-  prepareGainAdjustedWindows,
   applyLayeredGainScale,
+  prepareGainAdjustedWindows,
 } from '../signal/gain.js'
 import { applyJointStereoConversion } from '../signal/stereo.js'
-import {
-  writeLayeredMdctOutputs,
-  writeIndependentMdctOutputs,
-} from './spectrum.js'
-import {
-  analyzeIndependentQmfChannel,
-  analyzeLayeredQmfChannel,
-  bandMdctOffset,
-} from '../signal/bands.js'
 import { pipe } from '../utils.js'
 
 /** Identify a failed pre-transform sound-unit phase and channel. */
@@ -45,16 +46,6 @@ class SoundUnitAnalysisError extends Error {
     this.stage = stage
     this.channel = channel
   }
-}
-
-/**
- * Return whether any record changes the unity gain window.
- *
- * @param {object[]} records
- * @returns {boolean}
- */
-function gainRecordsAreActive(records) {
-  return records.some((record) => record.entries !== 0)
 }
 
 /**
@@ -97,93 +88,6 @@ function referenceTransformCarry(analysisWork) {
 }
 
 /**
- * Build the gain-adjusted independent spectrum.
- *
- * @param {object} context Pipeline ownership context.
- * @returns {Function} Spectrum application.
- */
-function analyzeSpectrum(context) {
-  return pipe(context, prepareGainWindows, transformSpectrum)
-}
-
-/**
- * Build the independent zero-gain comparison spectrum.
- *
- * @param {object} context Pipeline ownership context.
- * @returns {Function} Reference application.
- */
-function analyzeReference(context) {
-  return pipe(context, prepareReference, transformReference)
-}
-
-/**
- * Select and apply the configured joint-stereo representation.
- *
- * @param {object} context Pipeline ownership context.
- * @returns {Function} Joint-stereo application.
- */
-function analyzeStereo(context) {
-  return pipe(context, selectStereo, applyStereo)
-}
-
-/**
- * Build both gain-adjusted layered spectra.
- *
- * @param {object} context Pipeline ownership context.
- * @returns {Function} Layered spectrum application.
- */
-function analyzeLayeredSpectrum(context) {
-  return pipe(context, applyLayeredGain, transformLayers)
-}
-
-/**
- * Compose independent-channel signal analysis.
- *
- * @param {object} context Pipeline ownership context.
- * @returns {Function} Analysis application.
- */
-function analyzeIndependent(context) {
-  return pipe(
-    context,
-    analyzeBands,
-    planGain,
-    analyzeSpectrum,
-    analyzeReference
-  )
-}
-
-/**
- * Compose layered signal analysis.
- *
- * @param {object} context Pipeline ownership context.
- * @returns {Function} Analysis application.
- */
-function analyzeLayered(context) {
-  return pipe(
-    context,
-    analyzeLayeredBands,
-    planLayeredGain,
-    analyzeLayeredSpectrum
-  )
-}
-
-/**
- * Compose joint-stereo signal analysis.
- *
- * @param {object} context Pipeline ownership context.
- * @returns {Function} Analysis application.
- */
-function analyzeJoint(context) {
-  return pipe(
-    context,
-    analyzeLayeredBands,
-    analyzeStereo,
-    planLayeredGain,
-    analyzeLayeredSpectrum
-  )
-}
-
-/**
  * Advance the four-band QMF histories for both frame-transaction channels.
  *
  * @param {object} context Pipeline ownership context.
@@ -199,7 +103,10 @@ export function analyzeBands(context) {
         encoder.scratch.qmf
       )
     }
-    frame.bandHalves = frame.analysisWork.map(currentBandHalves)
+    frame.bandHalves =
+      frame.analysisWork === encoder.frame.analysisWork
+        ? encoder.frame.bandHalves
+        : frame.analysisWork.map(currentBandHalves)
     return frame
   }
 }
@@ -278,7 +185,8 @@ export function transformSpectrum(context) {
 }
 
 /**
- * Prepare the independent zero-gain comparison used by allocation.
+ * Prepare the independent zero-gain comparison used by allocation, skipping
+ * redundant MDCTs on subbands with no active current or prior gain points.
  *
  * @param {object} context Pipeline ownership context.
  * @returns {Function} Reference-window application.
@@ -289,30 +197,42 @@ export function prepareReference(context) {
     encoder.frame.referenceTransformNeeded.fill(0)
     frame.referenceTransformNeeded = encoder.frame.referenceTransformNeeded
     for (let channel = 0; channel < 2; channel++) {
-      const needsTransform =
-        gainRecordsAreActive(frame.channelBlocks[channel].gainRecords) ||
-        gainRecordsAreActive(frame.previousGainRecords[channel])
-      if (!needsTransform) {
-        encoder.frame.referenceSpectra[channel].set(frame.spectra[channel])
-        const carry = referenceTransformCarry(frame.analysisWork[channel])
-        const bands = frame.bandHalves[channel]
-        for (let band = 0; band < SUBBAND_COUNT; band++) {
-          carry.set(bands[band], band * BAND_PART_FLOATS)
+      const currentRecords = frame.channelBlocks[channel].gainRecords
+      const previousRecords = frame.previousGainRecords[channel]
+      const carry = referenceTransformCarry(frame.analysisWork[channel])
+      const bands = frame.bandHalves[channel]
+      const referenceWindows = encoder.frame.preparedReferenceWindows[channel]
+      const referenceSpectrum = encoder.frame.referenceSpectra[channel]
+      const analyzedSpectrum = frame.spectra[channel]
+      let bandMask = 0
+
+      for (let band = 0; band < SUBBAND_COUNT; band++) {
+        const carryOffset = band * BAND_PART_FLOATS
+        const currentHalf = bands[band]
+        if (
+          currentRecords[band].entries === 0 &&
+          previousRecords[band].entries === 0
+        ) {
+          referenceSpectrum.set(
+            analyzedSpectrum.subarray(
+              carryOffset,
+              carryOffset + BAND_PART_FLOATS
+            ),
+            carryOffset
+          )
+          carry.set(currentHalf, carryOffset)
+          continue
         }
-        continue
+        const windowOffset = band * GAIN_SCALE_SAMPLES
+        referenceWindows.set(
+          carry.subarray(carryOffset, carryOffset + BAND_PART_FLOATS),
+          windowOffset
+        )
+        referenceWindows.set(currentHalf, windowOffset + BAND_PART_FLOATS)
+        carry.set(currentHalf, carryOffset)
+        bandMask |= 1 << band
       }
-      const prepared = prepareGainAdjustedWindows(
-        frame.bandHalves[channel],
-        encoder.scratch.gainScale.neutralRecords,
-        encoder.scratch.gainScale.neutralRecords,
-        referenceTransformCarry(frame.analysisWork[channel]),
-        encoder.frame.preparedReferenceWindows[channel],
-        encoder.scratch.gainScale
-      )
-      if (!prepared) {
-        throw new SoundUnitAnalysisError('reference preparation', channel)
-      }
-      frame.referenceTransformNeeded[channel] = 1
+      frame.referenceTransformNeeded[channel] = bandMask
     }
     frame.referenceWindows = encoder.frame.preparedReferenceWindows
     frame.referenceSpectra = encoder.frame.referenceSpectra
@@ -321,7 +241,7 @@ export function prepareReference(context) {
 }
 
 /**
- * Transform only zero-gain windows that require a second MDCT.
+ * Transform only zero-gain subband windows that require a second MDCT.
  *
  * @param {object} context Pipeline ownership context.
  * @returns {Function} Reference MDCT operation.
@@ -330,11 +250,13 @@ export function transformReference(context) {
   const encoder = context.bufferPool.encoder
   return (frame) => {
     for (let channel = 0; channel < 2; channel++) {
-      if (!frame.referenceTransformNeeded[channel]) continue
+      const bandMask = frame.referenceTransformNeeded[channel]
+      if (bandMask === 0) continue
       writeIndependentMdctOutputs(
         frame.referenceWindows[channel],
         frame.referenceSpectra[channel],
-        encoder.scratch.mdct[channel]
+        encoder.scratch.mdct[channel],
+        bandMask
       )
     }
     return frame
@@ -447,6 +369,58 @@ export function transformLayers(context) {
     }
     return frame
   }
+}
+
+/**
+ * Compose independent-channel signal analysis.
+ *
+ * @param {object} context Pipeline ownership context.
+ * @returns {Function} Analysis application.
+ */
+function analyzeIndependent(context) {
+  return pipe(
+    context,
+    analyzeBands,
+    planGain,
+    prepareGainWindows,
+    transformSpectrum,
+    prepareReference,
+    transformReference
+  )
+}
+
+/**
+ * Compose layered signal analysis.
+ *
+ * @param {object} context Pipeline ownership context.
+ * @returns {Function} Analysis application.
+ */
+function analyzeLayered(context) {
+  return pipe(
+    context,
+    analyzeLayeredBands,
+    planLayeredGain,
+    applyLayeredGain,
+    transformLayers
+  )
+}
+
+/**
+ * Compose joint-stereo signal analysis.
+ *
+ * @param {object} context Pipeline ownership context.
+ * @returns {Function} Analysis application.
+ */
+function analyzeJoint(context) {
+  return pipe(
+    context,
+    analyzeLayeredBands,
+    selectStereo,
+    applyStereo,
+    planLayeredGain,
+    applyLayeredGain,
+    transformLayers
+  )
 }
 
 /**
