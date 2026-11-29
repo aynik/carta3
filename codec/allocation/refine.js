@@ -1,6 +1,5 @@
 /** Carta3 Audio Codec - Pareto-safe layered residual refinement. */
 
-import { AllocationWorkMut, AllocationWorkView } from '../state/allocation.js'
 import {
   measureResidualBand,
   measureResidualModeNeighbors,
@@ -104,7 +103,7 @@ function modeMoves(
 ) {
   const moves = []
   for (let band = 0; band < activeBands; band++) {
-    const mode = allocation.mode(band) + step
+    const mode = allocation.modes[band] + step
     const cost = modeCosts[band][slot]
     if (mode >= 1 && mode <= 7 && cost) {
       const incumbent = incumbentCosts[band]
@@ -112,7 +111,7 @@ function modeMoves(
       moves.push({
         band,
         mode,
-        scaleFactor: allocation.scaleFactor(band),
+        scaleFactor: allocation.scaleFactors[band],
         cost,
         bitDelta: cost.bits - incumbent.bits,
         errorDelta,
@@ -283,10 +282,13 @@ export function measureResidualBandMeasures(spectrum) {
  * Capture source evidence used to judge equal-rate mode exchange.
  *
  * @param {object} layer Transaction-local transformed layer state.
+ * @param {object[]} [bands] Optional precomputed per-band source measurements.
  * @returns {ResidualQualityProfile} Source energies and masking thresholds.
  */
-export function createResidualQualityProfile(layer) {
-  const bands = measureResidualBandMeasures(layer.spectrum)
+export function createResidualQualityProfile(
+  layer,
+  bands = measureResidualBandMeasures(layer.spectrum)
+) {
   return {
     sourceEnergy: Float64Array.from(bands, (band) => band.energy),
     maskThresholds: buildMaskFromBandMeasures(bands),
@@ -297,15 +299,14 @@ export function createResidualQualityProfile(layer) {
  * Apply one layer's accepted syntax proposal.
  *
  * @param {ResidualProposal} proposal Accepted donor/receiver mode exchange.
- * @param {Int32Array} words Structured allocation word image.
+ * @param {object} allocation Structured allocation work.
  * @returns {number} Raw reconstruction-error delta.
  */
-export function applyResidualProposal(proposal, words) {
-  const allocation = new AllocationWorkMut(words)
+export function applyResidualProposal(proposal, allocation) {
   for (const move of [proposal.donor, proposal.receiver]) {
     if (!move) continue
-    allocation.setMode(move.band, move.mode)
-    allocation.setScaleFactor(move.band, move.scaleFactor)
+    allocation.modes[move.band] = move.mode
+    allocation.scaleFactors[move.band] = move.scaleFactor
   }
   return proposal.rawErrorDelta
 }
@@ -314,14 +315,13 @@ export function applyResidualProposal(proposal, words) {
  * Refine one layer in place and optionally propose an equal-rate mode exchange.
  *
  * @param {object} layer Transaction-local transformed layer state.
- * @param {Int32Array} words Completed allocation word image.
+ * @param {object} allocation Completed structured allocation work.
  * @param {ResidualQualityProfile|null} [qualityProfile] Optional source quality evidence.
  * @returns {ResidualProposal|null} Optional detached mode proposal.
  */
-export function refineResidual(layer, words, qualityProfile = null) {
-  const allocation = new AllocationWorkView(words)
+export function refineResidual(layer, allocation, qualityProfile = null) {
   /** @type {i32} */
-  const activeBands = allocation.activeBandCountRaw
+  const activeBands = allocation.activeBandCount
   if (activeBands < 0 || activeBands > 32) {
     throw new RangeError('Invalid ATRAC3 residual active-band count')
   }
@@ -343,8 +343,8 @@ export function refineResidual(layer, words, qualityProfile = null) {
   let bitLimit = activeBands * 3
 
   for (let band = 0; band < activeBands; band++) {
-    const mode = allocation.mode(band)
-    const scaleFactor = allocation.scaleFactor(band)
+    const mode = allocation.modes[band]
+    const scaleFactor = allocation.scaleFactors[band]
     stagedModes[band] = mode
     stagedScaleFactors[band] = scaleFactor
     /** @type {ResidualCost} */
@@ -423,15 +423,14 @@ export function refineResidual(layer, words, qualityProfile = null) {
     }
   }
 
-  const mutable = new AllocationWorkMut(words)
   for (let band = 0; band < activeBands; band++) {
-    mutable.setMode(band, stagedModes[band])
-    mutable.setScaleFactor(band, stagedScaleFactors[band])
+    allocation.modes[band] = stagedModes[band]
+    allocation.scaleFactors[band] = stagedScaleFactors[band]
   }
 
   return qualityProfile
     ? selectModeProposal(
-        new AllocationWorkView(words),
+        allocation,
         activeBands,
         incumbentCosts,
         proposalModeCosts,

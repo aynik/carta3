@@ -5,7 +5,6 @@
  * split frontier. Frame offsets and byte publication remain pipeline concerns.
  */
 
-import { AllocationWorkView } from '../state/allocation.js'
 import { measureResidualBand } from './residual.js'
 import { QUANTIZATION_UNIT_OFFSETS } from '../core/tables.js'
 import { allocateLayeredResidual } from './layered.js'
@@ -14,35 +13,15 @@ import { measureResidualBandMeasures } from './refine.js'
 import { measureResidualSource } from './source.js'
 import { MIN_SHIFT, SPLIT_EXPLORE_SPAN } from '../core/constants.js'
 import { BUDGET_SHIFT_DELTAS } from '../core/tables.js'
+import { absoluteMaximum } from '../utils.js'
 
 /**
- * Return the largest absolute coefficient in one residual band.
+ * Build one masking curve from precomputed per-layer band measures.
  *
- * @param {Float32Array} spectrum
- * @param {number} band
- * @returns {number}
- */
-function bandMaximum(spectrum, band) {
-  const start = QUANTIZATION_UNIT_OFFSETS[band]
-  const end = QUANTIZATION_UNIT_OFFSETS[band + 1]
-  let maximum = 0
-  for (let coefficient = start; coefficient < end; coefficient++) {
-    const magnitude = Math.abs(spectrum[coefficient])
-    if (Number.isNaN(maximum) || maximum < magnitude) maximum = magnitude
-  }
-  return maximum
-}
-
-/**
- * Build one masking curve from the energy evidence of both source layers.
- *
- * @param {object[]} layers
+ * @param {object[][]} sourceBands Per-layer 32-band source measurements.
  * @returns {Float64Array}
  */
-function mergedSourceMask(layers) {
-  const sourceBands = layers.map((layer) =>
-    measureResidualBandMeasures(layer.spectrum)
-  )
+function mergedSourceMask(sourceBands) {
   const merged = Array.from({ length: 32 }, (_, band) => ({
     energy: sourceBands[0][band].energy + sourceBands[1][band].energy,
     peak: Math.max(sourceBands[0][band].peak, sourceBands[1][band].peak),
@@ -52,22 +31,21 @@ function mergedSourceMask(layers) {
 }
 
 /**
- * Measure per-band error for one detached allocation image.
+ * Measure per-band error for one detached allocation work.
  *
  * @param {object} layer
- * @param {Int32Array} words
+ * @param {object} allocation
  * @returns {Float64Array}
  */
-function reconstructionNoise(layer, words) {
-  const allocation = new AllocationWorkView(words)
+function reconstructionNoise(layer, allocation) {
   /** @type {i32} */
-  const activeBands = allocation.activeBandCount
+  const activeBands = Math.max(0, Math.min(32, allocation.activeBandCount))
   /** @type {Float32Array} */
   const spectrum = layer.spectrum
   const noise = new Float64Array(32)
   for (let band = 0; band < noise.length; band++) {
-    const mode = band < activeBands ? allocation.mode(band) : 0
-    const scaleFactor = band < activeBands ? allocation.scaleFactor(band) : 0
+    const mode = band < activeBands ? allocation.modes[band] : 0
+    const scaleFactor = band < activeBands ? allocation.scaleFactors[band] : 0
     /** @type {number} */
     const error = measureResidualBand(spectrum, band, mode, scaleFactor).error
     noise[band] = error
@@ -126,9 +104,10 @@ export function jointPrimaryBitBudget(
   primaryBand = Math.min(primaryBand, 0x12)
   let primaryEnergy = 0
   for (let band = primaryBand; band >= 0; band--) {
-    const width =
-      QUANTIZATION_UNIT_OFFSETS[band + 1] - QUANTIZATION_UNIT_OFFSETS[band]
-    primaryEnergy += bandMaximum(layers[0].spectrum, band) * width
+    const start = QUANTIZATION_UNIT_OFFSETS[band]
+    const end = QUANTIZATION_UNIT_OFFSETS[band + 1]
+    primaryEnergy +=
+      absoluteMaximum(layers[0].spectrum, start, end) * (end - start)
   }
 
   let secondaryEnergy = 0
@@ -137,9 +116,10 @@ export function jointPrimaryBitBudget(
     candidateBandLimit
   )
   for (let band = 0; band < secondaryBandLimit; band++) {
-    const width =
-      QUANTIZATION_UNIT_OFFSETS[band + 1] - QUANTIZATION_UNIT_OFFSETS[band]
-    secondaryEnergy += bandMaximum(layers[1].spectrum, band) * width
+    const start = QUANTIZATION_UNIT_OFFSETS[band]
+    const end = QUANTIZATION_UNIT_OFFSETS[band + 1]
+    secondaryEnergy +=
+      absoluteMaximum(layers[1].spectrum, start, end) * (end - start)
   }
 
   const primaryDefault = layers[0].bitBudget | 0
@@ -154,15 +134,12 @@ export function jointPrimaryBitBudget(
   ) {
     return targetBudget
   }
-  if (scaledSecondaryEnergy > 0) {
-    const interpolation = Math.max(
-      0,
-      Math.min(1, (primaryEnergy / scaledSecondaryEnergy - 3) / 9)
-    )
-    const shift = Math.trunc((targetBudget - primaryDefault) * interpolation)
-    return primaryDefault + (shift & ~7)
-  }
-  return targetBudget
+  const interpolation = Math.max(
+    0,
+    Math.min(1, (primaryEnergy / scaledSecondaryEnergy - 3) / 9)
+  )
+  const shift = Math.trunc((targetBudget - primaryDefault) * interpolation)
+  return primaryDefault + (shift & ~7)
 }
 
 /**
@@ -171,14 +148,15 @@ export function jointPrimaryBitBudget(
  *
  * @param {object} input Detached layer state and reusable allocation storage.
  * @param {object[]} input.layers Two transformed layer states.
- * @param {Int32Array[]} input.outputWorks Selected allocation destinations.
- * @param {Int32Array[]} input.candidateWorks Reusable candidate images.
+ * @param {object[]} input.outputWorks Selected allocation destinations.
+ * @param {object[]} input.candidateWorks Reusable candidate allocation works.
  * @param {object[]} input.residualSourceProfiles Reusable analysis profiles.
  * @param {object} input.jointStereo Selected joint-stereo history and hints.
  * @param {number} input.bytesPerFrame Complete shared frame size.
  * @param {Function} input.measureLayerBits
  * Exact syntax counter supplied by the pipeline's I/O boundary.
- * @returns {number} Selected byte split between the two allocation images.
+ * @param {object[][]} [input.sourceBands] Optional precomputed per-layer band measures.
+ * @returns {number} Selected byte split between the two allocation works.
  */
 export function allocateJointLayers({
   layers,
@@ -188,6 +166,10 @@ export function allocateJointLayers({
   jointStereo,
   bytesPerFrame,
   measureLayerBits,
+  sourceBands = [
+    measureResidualBandMeasures(layers[0].spectrum),
+    measureResidualBandMeasures(layers[1].spectrum),
+  ],
 }) {
   const bytesPerLayer = bytesPerFrame / 2
   const frameBytes = bytesPerLayer * 2
@@ -205,13 +187,13 @@ export function allocateJointLayers({
   const profiles = layers.map((layer, index) =>
     measureResidualSource(layer, residualSourceProfiles[index])
   )
-  const mask = mergedSourceMask(layers)
+  const mask = mergedSourceMask(sourceBands)
   const stereoMode = jointStereo.previousOutputSelector
   let selected = null
 
   for (const primaryBudget of uniqueShiftFrontier(seed)) {
     if (selected && primaryBudget < seed - SPLIT_EXPLORE_SPAN) break
-    candidateWorks[0].fill(0)
+    candidateWorks[0].reset()
     allocateLayeredResidual(
       layers[0],
       profiles[0],
@@ -228,7 +210,7 @@ export function allocateJointLayers({
     if (split >= frameBytes) continue
 
     const secondaryBudget = Math.max(MIN_SHIFT, (frameBytes - split) * 8 - 0x1b)
-    candidateWorks[1].fill(0)
+    candidateWorks[1].reset()
     allocateLayeredResidual(
       layers[1],
       profiles[1],
@@ -250,8 +232,8 @@ export function allocateJointLayers({
       reconstructionNoise(layers[1], candidateWorks[1])
     )
     if (!selected || distortion < selected.distortion) {
-      outputWorks[0].set(candidateWorks[0])
-      outputWorks[1].set(candidateWorks[1])
+      outputWorks[0].copyFrom(candidateWorks[0])
+      outputWorks[1].copyFrom(candidateWorks[1])
       selected = { split, distortion }
     }
   }

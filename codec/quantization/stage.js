@@ -1,7 +1,6 @@
 /** Carta3 retained-symbol quantization stage. */
 
-import { promoteSymbols } from './symbols/independent.js'
-import { quantizeLayered } from './symbols/layered.js'
+import { promoteSymbols, quantizeLayered } from './symbols.js'
 import { selectEncoderMode } from '../core/profiles.js'
 
 /**

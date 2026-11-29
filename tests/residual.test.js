@@ -6,11 +6,9 @@ import {
   refineResidual,
 } from '../codec/allocation/refine.js'
 import {
-  AllocationWorkMut,
-  AllocationWorkView,
+  AllocationWork,
   createAllocationWork,
 } from '../codec/state/allocation.js'
-import { ALLOCATION_RESIDUAL_SPECTRUM_OFFSET } from '../codec/core/constants.js'
 import {
   measureResidualBand,
   measureResidualModeNeighbors,
@@ -20,7 +18,7 @@ import {
   quantizeResidualCoefficient,
   residualQuantGroupScale,
 } from '../codec/quantization/residual.js'
-import { quantizeLayered } from '../codec/quantization/symbols/layered.js'
+import { quantizeLayered } from '../codec/quantization/symbols.js'
 import { BitCounter } from '../codec/syntax/bitstream.js'
 import {
   residualCodebook,
@@ -169,6 +167,23 @@ function wordImageHash(words) {
 }
 
 /**
+ * Hash the structured allocation fields into a stable 64-bit FNV digest.
+ *
+ * @param {AllocationWork} work
+ * @returns {string}
+ */
+function allocationWorkHash(work) {
+  return wordImageHash([
+    ...work.modes,
+    ...work.scaleFactors,
+    work.activeBandCount,
+    work.blockCount,
+    work.toneMode,
+    work.toneRegionCount,
+  ])
+}
+
+/**
  * Materialize one test layer through the public layered quantization operation.
  *
  * @param {LayerWork} layer
@@ -200,7 +215,7 @@ describe('ATRAC3 layered residual coding', () => {
     expect(sourceProfileHash(profile)).toBe('b720b245f658a5fe')
   })
 
-  it('matches primary and joint-secondary allocation reference images', () => {
+  it('matches primary and joint-secondary allocation reference vectors', () => {
     const cases = [
       {
         jointSecondary: false,
@@ -208,7 +223,7 @@ describe('ATRAC3 layered residual coding', () => {
         budget: 1133,
         stereoMode: 0,
         codedBits: 1131,
-        hash: '4da92bd46b3d77d8',
+        hash: 'd1c9536d66767958',
       },
       {
         jointSecondary: true,
@@ -216,7 +231,7 @@ describe('ATRAC3 layered residual coding', () => {
         budget: 357,
         stereoMode: 7,
         codedBits: 356,
-        hash: '678f9ba8684c17be',
+        hash: '0c102f020501789e',
       },
     ]
     for (const expected of cases) {
@@ -236,7 +251,7 @@ describe('ATRAC3 layered residual coding', () => {
           work
         )
       ).toBe(expected.codedBits)
-      expect(wordImageHash(work)).toBe(expected.hash)
+      expect(allocationWorkHash(work)).toBe(expected.hash)
     }
   })
 
@@ -253,21 +268,18 @@ describe('ATRAC3 layered residual coding', () => {
       0,
       work
     )
-    const allocated = work.slice()
+    const allocated = work.clone()
 
     const proposal = refineResidual(
       layer,
       work,
       createResidualQualityProfile(layer)
     )
-    const refined = new AllocationWorkView(work)
 
     expect(work).not.toEqual(allocated)
     expect(proposal).not.toBeNull()
-    expect(refined.mode(proposal.donor.band)).not.toBe(proposal.donor.mode)
-    expect(refined.mode(proposal.receiver.band)).not.toBe(
-      proposal.receiver.mode
-    )
+    expect(work.modes[proposal.donor.band]).not.toBe(proposal.donor.mode)
+    expect(work.modes[proposal.receiver.band]).not.toBe(proposal.receiver.mode)
   })
 
   it('matches complete layered channel emission reference vectors', () => {
@@ -370,33 +382,29 @@ describe('ATRAC3 layered residual coding', () => {
   })
 })
 
-describe('ATRAC3 layered allocation work image', () => {
-  it('shares typed syntax and residual-spectrum views over one buffer', () => {
-    const words = createAllocationWork()
-    const mutable = new AllocationWorkMut(words)
-    mutable.setActiveBandCount(26)
-    mutable.setBlockCount(4)
-    mutable.setToneMode(3)
-    mutable.setToneRegionCount(2)
-    mutable.setMode(3, 6)
-    mutable.setScaleFactor(3, 41)
-    const spectrum = Float32Array.from(
-      { length: 1024 },
-      (_, index) => index * 0.125 - 31
-    )
-    mutable.copyResidualSpectrumBits(spectrum)
+describe('ATRAC3 layered allocation work', () => {
+  it('stores, copies, clones, and resets structured allocation state', () => {
+    const work = createAllocationWork()
+    expect(work).toBeInstanceOf(AllocationWork)
+    work.activeBandCount = 26
+    work.blockCount = 4
+    work.toneMode = 3
+    work.toneRegionCount = 2
+    work.modes[3] = 6
+    work.scaleFactors[3] = 41
 
-    const view = new AllocationWorkView(words)
-    expect(view.activeBandCount).toBe(26)
-    expect(view.blockCount).toBe(4)
-    expect(view.toneMode).toBe(3)
-    expect(view.toneRegionCount).toBe(2)
-    expect(view.mode(3)).toBe(6)
-    expect(view.scaleFactor(3)).toBe(41)
-    expect(view.residualSpectrum()).toHaveLength(1024)
-    expect(view.residualSpectrum()[0] >>> 0).toBe(f32Bits(spectrum[0]))
-    expect(words[ALLOCATION_RESIDUAL_SPECTRUM_OFFSET + 1023] >>> 0).toBe(
-      f32Bits(spectrum[1023])
-    )
+    const copy = work.clone()
+    expect(copy.activeBandCount).toBe(26)
+    expect(copy.blockCount).toBe(4)
+    expect(copy.toneMode).toBe(3)
+    expect(copy.toneRegionCount).toBe(2)
+    expect(copy.modes[3]).toBe(6)
+    expect(copy.scaleFactors[3]).toBe(41)
+
+    work.reset()
+    expect(work.activeBandCount).toBe(0)
+    expect(work.blockCount).toBe(0)
+    expect(work.modes[3]).toBe(0)
+    expect(copy.modes[3]).toBe(6)
   })
 })

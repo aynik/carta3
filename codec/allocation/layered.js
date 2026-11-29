@@ -6,8 +6,10 @@
  * frame bytes are emitted from this module.
  */
 
-import { measureResidualBand } from './residual.js'
-import { AllocationWorkMut } from '../state/allocation.js'
+import {
+  activeBandPrefixLength,
+  countResidualBandBits as priceResidualBandBits,
+} from './residual.js'
 import {
   BITS_PER_SPECTRUM_BY_MODE,
   QUANTIZATION_UNIT_OFFSETS,
@@ -39,21 +41,6 @@ const CORRECTION_FIXED_POINT_SCALE = 0x400
  */
 function clamp(value, minimum, maximum) {
   return Math.max(minimum, Math.min(maximum, value))
-}
-
-/**
- * Trim inactive tail bands while preserving a required minimum prefix.
- *
- * @param {number} limit
- * @param {number} minimum
- * @param {Function} isActive
- * @returns {number}
- */
-function activeBandPrefixLength(limit, minimum, isActive) {
-  const floor = Math.min(minimum, limit)
-  let count = limit
-  while (count > floor && !isActive(count - 1)) count--
-  return count
 }
 
 /**
@@ -126,7 +113,7 @@ function initialResidualBandLimit(
  * @returns {number}
  */
 function countResidualBandBits(layer, band, mode, scaleFactor) {
-  return measureResidualBand(layer.spectrum, band, mode, scaleFactor).bits
+  return priceResidualBandBits(layer.spectrum, band, mode, scaleFactor)
 }
 
 /**
@@ -265,11 +252,7 @@ function planSeedPruning(allocation, metrics, groups, bandLimit) {
     )
   }
   return {
-    activeBands: activeBandPrefixLength(
-      bandLimit,
-      1,
-      (band) => allocation.modes[band] !== 0
-    ),
+    activeBands: activeBandPrefixLength(allocation.modes, bandLimit, 1),
     estimatedBits,
     adjustableSpecs: specsTotal - specsMode7,
   }
@@ -495,11 +478,7 @@ function seedResidualRefinement(layer, converged) {
     }
   }
   const previousActiveBands = activeBands
-  activeBands = activeBandPrefixLength(
-    activeBands,
-    1,
-    (band) => allocation.modes[band] !== 0
-  )
+  activeBands = activeBandPrefixLength(allocation.modes, activeBands, 1)
   totalAvailable +=
     (previousActiveBands - activeBands) * SPECTRUM_ALLOCATION_BITS_PER_BAND
   allocation.activeBands = activeBands
@@ -522,13 +501,15 @@ function seedResidualRefinement(layer, converged) {
  */
 function selectOverflowTailTrim(execution, band) {
   const previousActiveBands = execution.allocation.activeBands
-  const activeBands = activeBandPrefixLength(
-    previousActiveBands,
-    band + 1,
-    (tail) =>
-      execution.allocation.modes[tail] !== 0 &&
-      execution.selectKeys[tail] === RESIDUAL_SEARCH_DONE
-  )
+  const floor = Math.min(band + 1, previousActiveBands)
+  let activeBands = previousActiveBands
+  while (
+    activeBands > floor &&
+    (execution.allocation.modes[activeBands - 1] === 0 ||
+      execution.selectKeys[activeBands - 1] !== RESIDUAL_SEARCH_DONE)
+  ) {
+    activeBands--
+  }
   return { previousActiveBands, activeBands }
 }
 
@@ -679,33 +660,31 @@ function refineResidualAllocation(layer, bitBudget, primary, converged) {
 }
 
 /**
- * Publish a completed candidate into the detached allocation word image.
+ * Publish a completed candidate into the detached structured allocation work.
  *
- * @param {object} layer
  * @param {object} allocation
- * @param {Int32Array} work
+ * @param {object} work
  */
-function publishAllocation(layer, allocation, work) {
-  const target = new AllocationWorkMut(work)
-  target.setActiveBandCount(allocation.activeBands)
-  target.setBlockCount(allocation.blockCount)
-  target.clearToneSyntax()
+function publishAllocation(allocation, work) {
+  work.activeBandCount = allocation.activeBands
+  work.blockCount = allocation.blockCount
+  work.toneMode = 0
+  work.toneRegionCount = 0
   for (let band = 0; band < allocation.activeBands; band++) {
-    target.setMode(band, allocation.modes[band])
-    target.setScaleFactor(band, allocation.scaleFactors[band])
+    work.modes[band] = allocation.modes[band]
+    work.scaleFactors[band] = allocation.scaleFactors[band]
   }
-  target.copyResidualSpectrumBits(layer.spectrum)
 }
 
 /**
- * Lower one transformed layer into the exact allocation work image.
+ * Lower one transformed layer into the exact allocation work record.
  *
  * @param {object} layer Transaction-local transformed layer state.
  * @param {object} sourceProfile Measured residual source evidence.
  * @param {number} scaleFactorBandLimit Profile-derived active-band ceiling.
  * @param {number} bitBudget Exact residual syntax budget.
  * @param {number} stereoMode Prior shared stereo selector.
- * @param {Int32Array} work Caller-owned structured allocation word image.
+ * @param {object} work Caller-owned structured allocation work.
  * @returns {number} Exact number of coded residual bits.
  */
 export function allocateLayeredResidual(
@@ -738,6 +717,6 @@ export function allocateLayeredResidual(
     primary
   )
   const refined = refineResidualAllocation(layer, bitBudget, primary, converged)
-  publishAllocation(layer, refined.allocation, work)
+  publishAllocation(refined.allocation, work)
   return refined.codedBits
 }

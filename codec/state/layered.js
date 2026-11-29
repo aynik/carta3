@@ -1,7 +1,7 @@
 /** Carta3 Audio Codec - Persistent layered coding state. */
 
+import { AllocationWork } from './allocation.js'
 import {
-  ALLOCATION_WORK_WORDS,
   FRAME_SAMPLES,
   LAYER_BIT_BUDGET_WORD,
   LAYER_GAIN_HISTORY_OFFSET,
@@ -305,7 +305,7 @@ export class LayeredAllocationScratch {
   constructor() {
     this.candidateWorks = Array.from(
       { length: MAX_CHANNELS },
-      () => new Int32Array(ALLOCATION_WORK_WORDS)
+      () => new AllocationWork()
     )
     this.sourceProfiles = Array.from(
       { length: MAX_CHANNELS },

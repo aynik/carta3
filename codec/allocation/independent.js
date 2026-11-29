@@ -7,7 +7,6 @@
  */
 
 import {
-  ALLOCATION_BAND_COUNT,
   FRAME_SAMPLES,
   INITIAL_132_COMPONENT_GROUPS,
   INITIAL_132_SPECTRUM_GROUPS,
@@ -39,6 +38,7 @@ import {
   countSoundUnitFixedBits,
 } from '../syntax/unit/writer/independent.js'
 import { extractMultitone } from './tones.js'
+import { activeBandPrefixLength } from './residual.js'
 import {
   buildReconstructionMask,
   measureBandReconstructionNoise,
@@ -57,10 +57,6 @@ import { absoluteMaximum, float32Add, float32Multiply } from '../utils.js'
  * @property {number} timeFactorLimit Maximum permitted dead-zone factor.
  * @property {number} sumBits Total residual bit cost.
  */
-
-const maximumWordLengthThresholds = new Float32Array(
-  ALLOCATION_BAND_COUNT
-).fill(WORD_LENGTH_LIMIT)
 
 /**
  * Measure selector and Huffman bits for one quantized non-tone run.
@@ -381,7 +377,6 @@ function retuneCandidate(
   seed,
   state,
   thresholds,
-  gate,
   tune,
   runningBitSum,
   spectrum,
@@ -394,7 +389,6 @@ function retuneCandidate(
       thresholds[band] + float32Multiply(tune, tuneWeight(tune, band))
     )
     let wordLength = Math.max(1, Math.min(7, Math.trunc(adjusted + 0.5)))
-    if (gate[band] === 0) wordLength = 0
     if (band === 0 && runningBitSum < 10 && wordLength < 6) wordLength = 6
     if (seed.initialWordLengths[band] === 0) wordLength = 0
     if (wordLength !== seed.wordLengths[band]) {
@@ -416,7 +410,6 @@ function retuneCandidate(
  *
  * @param {SoundUnitAllocationCandidate} seed
  * @param {Float32Array} thresholds
- * @param {Int32Array} gate
  * @param {number} budget
  * @param {Float32Array} spectrum
  * @param {number} bandCount
@@ -426,7 +419,6 @@ function retuneCandidate(
 function tuneToBudget(
   seed,
   thresholds,
-  gate,
   budget,
   spectrum,
   bandCount,
@@ -449,7 +441,6 @@ function tuneToBudget(
         seed,
         allocationScratch.tuningCandidate,
         thresholds,
-        gate,
         probe / TUNE_SCALE,
         current.sumBits,
         spectrum,
@@ -482,7 +473,6 @@ function tuneToBudget(
         seed,
         allocationScratch.tuningCandidate,
         thresholds,
-        gate,
         probe / TUNE_SCALE,
         current.sumBits,
         spectrum,
@@ -510,7 +500,6 @@ function tuneToBudget(
         seed,
         allocationScratch.tuningCandidate,
         thresholds,
-        gate,
         mid / TUNE_SCALE,
         current.sumBits,
         spectrum,
@@ -917,19 +906,6 @@ function fillCandidate(state, unitBits, syntaxBits, operation) {
 }
 
 /**
- * Return the shortest prefix containing every nonzero word length.
- *
- * @param {SoundUnitAllocationCandidate} state
- * @param {number} reservedBandCount
- * @returns {number}
- */
-function countActiveBands(state, reservedBandCount) {
-  let count = reservedBandCount
-  while (count > 1 && state.wordLengths[count - 1] === 0) count--
-  return count
-}
-
-/**
  * Recenter selected scale factors around reconstructed per-band energy.
  *
  * @param {SoundUnitAllocationCandidate} state
@@ -1042,9 +1018,13 @@ function publishCandidate(block, state, componentCount, bandCount) {
  * @param {object} block Detached candidate syntax and trial symbols.
  * @param {Float32Array} source Gain-adjusted source spectrum.
  * @param {object} allocationScratch Reusable measurement scratch.
+ * @param {object} block
+ * @param {Float32Array} source
+ * @param {object} allocationScratch
+ * @param {Float64Array} mask Precomputed perceptual masking curve for `source`.
  * @returns {number} Mask-normalized reconstruction error.
  */
-function measureCandidateError(block, source, allocationScratch) {
+function measureCandidateError(block, source, allocationScratch, mask) {
   const reconstructed = allocationScratch.reconstructedSpectrum
   reconstructed.fill(0)
   for (let band = 0; band < block.spectrumGroupCount; band++) {
@@ -1080,11 +1060,6 @@ function measureCandidateError(block, source, allocationScratch) {
       }
     }
   }
-  const mask = buildReconstructionMask(
-    source,
-    allocationScratch.unityScaleIndices,
-    32
-  )
   let score = 0
   for (let band = 0; band < 32; band++) {
     const start = QUANTIZATION_UNIT_OFFSETS[band]
@@ -1199,12 +1174,6 @@ export function allocateSoundUnitCandidate(
     originalScaleFactors
   )
   priceCandidate(state, normalizedSpectrum, bandCount)
-  const gate = translateWordLengths(
-    maximumWordLengthThresholds,
-    transformedScaleFactors,
-    bandCount,
-    allocationScratch.gateWordLengths
-  ).output
   const residualBudget =
     toneBudget - toneBits + (block.toneEntryIndex === 0 ? 2 : 0)
   const coefficientCount = QUANTIZATION_UNIT_OFFSETS[bandCount]
@@ -1218,7 +1187,6 @@ export function allocateSoundUnitCandidate(
   state = tuneToBudget(
     state,
     thresholds,
-    gate,
     residualBudget,
     normalizedSpectrum,
     bandCount,
@@ -1233,7 +1201,7 @@ export function allocateSoundUnitCandidate(
     transformedScaleFactors,
     candidateSymbols
   )
-  let activeBands = countActiveBands(state, bandCount)
+  let activeBands = activeBandPrefixLength(state.wordLengths, bandCount, 1)
   publishCandidate(block, state, componentCount, activeBands)
   // The reference water-fill keeps the original reserved spectrum-prefix
   // cost while it spends slack.  The three bits for each now-inactive tail
@@ -1264,7 +1232,7 @@ export function allocateSoundUnitCandidate(
       )
     state.wordLengths[band] = 0
     priceCandidate(state, normalizedSpectrum, bandCount)
-    activeBands = countActiveBands(state, bandCount)
+    activeBands = activeBandPrefixLength(state.wordLengths, bandCount, 1)
     publishCandidate(block, state, componentCount, activeBands)
   }
   return countSoundUnitBits(block)
@@ -1294,6 +1262,8 @@ export function allocateSoundUnitCandidates(
   selectedBlock.copyTo(candidateBlock)
   let toneBits = 0
   let toneError = Number.POSITIVE_INFINITY
+  /** @type {Float64Array|null} */
+  let mask = null
   try {
     toneBits = allocateSoundUnitCandidate(
       sourceSpectrum,
@@ -1305,10 +1275,16 @@ export function allocateSoundUnitCandidates(
       TONE_POLICY_THRESHOLD
     )
     if (selectedBlock.toneCount === 0) return toneBits
+    mask = buildReconstructionMask(
+      sourceSpectrum,
+      allocationScratch.unityScaleIndices,
+      32
+    )
     toneError = measureCandidateError(
       selectedBlock,
       sourceSpectrum,
-      allocationScratch
+      allocationScratch,
+      mask
     )
   } catch (error) {
     if (!(error instanceof SoundUnitCandidateError)) throw error
@@ -1323,10 +1299,16 @@ export function allocateSoundUnitCandidates(
     allocationScratch,
     TONE_POLICY_NONE
   )
+  mask ??= buildReconstructionMask(
+    sourceSpectrum,
+    allocationScratch.unityScaleIndices,
+    32
+  )
   const nontoneError = measureCandidateError(
     candidateBlock,
     sourceSpectrum,
-    allocationScratch
+    allocationScratch,
+    mask
   )
   if (
     nontoneError < toneError ||

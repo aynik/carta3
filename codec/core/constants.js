@@ -38,8 +38,6 @@ export const SPECTRUM_WORK_FLOATS = 0x800
 export const BITSTREAM_PADDING_BYTES = 16
 /** Largest maintained encoded frame. */
 export const MAX_CODED_FRAME_BYTES = 384
-/** Allocation work words. */
-export const ALLOCATION_WORK_WORDS = 0x800
 /** Spectrum groups. */
 export const SPECTRUM_GROUPS = 32
 
@@ -65,27 +63,6 @@ export const SCALE_FACTOR_INDEX_MAX = 0x3f
 export const RESIDUAL_MODE_MAX = 7
 /** Per-band mode bits in a spectrum allocation header. */
 export const SPECTRUM_ALLOCATION_BITS_PER_BAND = 3
-
-/** Shared low-rate allocation word-image geometry. */
-export const ALLOCATION_MODES_OFFSET = 0x00
-/** Allocation scale factor offset. */
-export const ALLOCATION_SCALE_FACTOR_OFFSET = 0x20
-/** Allocation active bands word. */
-export const ALLOCATION_ACTIVE_BANDS_WORD = 0x40
-/** Allocation block count word. */
-export const ALLOCATION_BLOCK_COUNT_WORD = 0x41
-/** Allocation tone mode word. */
-export const ALLOCATION_TONE_MODE_WORD = 0x42
-/** Allocation tone region count word. */
-export const ALLOCATION_TONE_REGION_COUNT_WORD = 0x43
-/** Allocation tone regions offset. */
-export const ALLOCATION_TONE_REGIONS_OFFSET = 0x44
-/** Allocation tone region words. */
-export const ALLOCATION_TONE_REGION_WORDS = 0x86
-/** Allocation residual spectrum offset. */
-export const ALLOCATION_RESIDUAL_SPECTRUM_OFFSET = 0x31d
-/** Allocation residual spectrum count. */
-export const ALLOCATION_RESIDUAL_SPECTRUM_COUNT = 0x400
 
 /** Gain-control syntax and interpolation geometry. */
 export const GAIN_SLOT_COUNT = 7

@@ -1,7 +1,6 @@
 /** Carta3 Audio Codec - Layered channel bitstream emission. */
 
 import { CHANNEL_SYNC } from '../../../core/constants.js'
-import { AllocationWorkView } from '../../../state/allocation.js'
 import { BitCounter, BitWriter } from '../../bitstream.js'
 import { packPairBlockGains } from '../../gain.js'
 import {
@@ -10,23 +9,10 @@ import {
 } from '../../residual.js'
 
 /**
- * Reinterpret residual spectrum words as a zero-copy Float32 view.
- *
- * @param {Int32Array} words
- * @returns {Float32Array|null}
- */
-function residualSpectrumView(words) {
-  const allocation = new AllocationWorkView(words)
-  const residual = allocation.residualSpectrum()
-  if (!residual) return null
-  return new Float32Array(residual.buffer, residual.byteOffset, residual.length)
-}
-
-/**
  * Traverse one complete layered channel through an arbitrary bit sink.
  *
  * @param {object} layer
- * @param {Int32Array} work
+ * @param {object} allocation
  * @param {object} sink
  * @param {Function} writeSymbols
  * @param {object} [options]
@@ -34,13 +20,12 @@ function residualSpectrumView(words) {
  */
 function writeLayeredChannel(
   layer,
-  work,
+  allocation,
   sink,
   writeSymbols,
   { previousOutput = 0, gainSelectors } = {}
 ) {
-  const allocation = new AllocationWorkView(work)
-  const unitCount = allocation.unitCount
+  const unitCount = allocation.blockCount >>> 0
   const unitMode = (unitCount - 1) & 3
   if (layer.jointSecondary) {
     if (gainSelectors?.length < 4) {
@@ -58,29 +43,31 @@ function writeLayeredChannel(
   }
 
   packPairBlockGains(layer.pairBlocks, unitCount, sink)
-  if (allocation.toneRegionCount !== 0) {
+  if (allocation.toneRegionCount >>> 0 !== 0) {
     throw new RangeError('Layered ATRAC3 tone emission is not yet ported')
   }
   sink.write(0, 5)
 
-  const bandCount = allocation.activeBandCount
+  const bandCount = Math.max(0, Math.min(32, allocation.activeBandCount))
   if (!Number.isInteger(bandCount) || bandCount < 1 || bandCount > 32) {
     throw new RangeError('ATRAC3 spectrum group count must be in 1..32')
   }
+  const modes = allocation.modes
+  const scaleFactors = allocation.scaleFactors
   sink.write(bandCount - 1, 5)
   sink.write(0, 1)
   for (let band = 0; band < bandCount; band++) {
-    sink.write(allocation.mode(band), 3)
+    sink.write(modes[band], 3)
   }
   for (let band = 0; band < bandCount; band++) {
-    if (allocation.mode(band) !== 0) {
-      sink.write(allocation.scaleFactor(band), 6)
+    if (modes[band] !== 0) {
+      sink.write(scaleFactors[band], 6)
     }
   }
   for (let band = 0; band < bandCount; band++) {
-    const mode = allocation.mode(band)
+    const mode = modes[band]
     if (mode !== 0) {
-      writeSymbols(band, mode, allocation.scaleFactor(band), sink)
+      writeSymbols(band, mode, scaleFactors[band], sink)
     }
   }
   return sink.bitPosition
@@ -90,16 +77,18 @@ function writeLayeredChannel(
  * Count one layered channel exactly without constructing a frame image.
  *
  * @param {object} layer Completed transformed layer state.
- * @param {Int32Array} work Completed allocation image.
+ * @param {object} allocation Completed allocation work.
  * @param {object} [options] Shared-layout header selectors.
  * @returns {number} Exact channel length in bits, starting at bit zero.
  */
-export function countLayeredChannelBits(layer, work, options = {}) {
-  const spectrum = residualSpectrumView(work)
-  if (!spectrum) throw new RangeError('Missing ATRAC3 residual spectrum')
+export function countLayeredChannelBits(layer, allocation, options = {}) {
+  const spectrum = layer.spectrum
+  if (!spectrum || spectrum.length < 1024) {
+    throw new RangeError('Missing ATRAC3 residual spectrum')
+  }
   return writeLayeredChannel(
     layer,
-    work,
+    allocation,
     new BitCounter(),
     (band, mode, scaleFactor, sink) =>
       writeResidualSymbols(spectrum, band, mode, scaleFactor, sink),
@@ -112,7 +101,7 @@ export function countLayeredChannelBits(layer, work, options = {}) {
  * Tone syntax is currently rejected because the ported allocator emits none.
  *
  * @param {object} layer Completed transformed layer state.
- * @param {Int32Array} work Completed allocation image.
+ * @param {object} allocation Completed allocation work.
  * @param {Int32Array} symbols Retained residual symbols.
  * @param {number} outputOffsetBytes Byte-aligned frame destination offset.
  * @param {Uint8Array} output Caller-cleared complete frame image.
@@ -121,7 +110,7 @@ export function countLayeredChannelBits(layer, work, options = {}) {
  */
 export function packLayeredChannel(
   layer,
-  work,
+  allocation,
   symbols,
   outputOffsetBytes,
   output,
@@ -137,7 +126,7 @@ export function packLayeredChannel(
   const sink = new BitWriter(output, outputOffsetBytes * 8)
   return writeLayeredChannel(
     layer,
-    work,
+    allocation,
     sink,
     (band, mode, scaleFactor, outputSink) =>
       writeQuantizedResidualSymbols(

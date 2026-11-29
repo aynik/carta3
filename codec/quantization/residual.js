@@ -96,28 +96,13 @@ export function quantizeResidualSymbols(
   const start = range.start
   /** @type {i32} */
   const end = range.end
-  if (mode === 1) {
-    for (let line = start; line + 1 < end; line += 2) {
-      output[line] = quantizeResidualCoefficient(
-        source[line],
-        quantizerScale,
-        3
-      )
-      output[line + 1] = quantizeResidualCoefficient(
-        source[line + 1],
-        quantizerScale,
-        3
-      )
-    }
-  } else {
-    const symbolMask = RESIDUAL_SYMBOL_MASKS[mode - 2]
-    for (let line = start; line < end; line++) {
-      output[line] = quantizeResidualCoefficient(
-        source[line],
-        quantizerScale,
-        symbolMask
-      )
-    }
+  const symbolMask = mode === 1 ? 3 : RESIDUAL_SYMBOL_MASKS[mode - 2]
+  for (let line = start; line < end; line++) {
+    output[line] = quantizeResidualCoefficient(
+      source[line],
+      quantizerScale,
+      symbolMask
+    )
   }
   return output
 }

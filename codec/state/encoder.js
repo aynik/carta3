@@ -1,9 +1,9 @@
 /** Carta3 Audio Codec - Encoder state, frame transactions, and scratch. */
 
+import { AllocationWork } from './allocation.js'
 import { GainRecord } from './gain.js'
 import {
   ALLOCATION_BAND_COUNT,
-  ALLOCATION_WORK_WORDS,
   ANALYSIS_WORK_FLOATS,
   ATTACK_CANDIDATE_COUNT,
   BAND_PART_FLOATS,
@@ -379,7 +379,6 @@ export class SoundUnitAllocationScratch {
     this.transformedScaleFactors = new Int32Array(ALLOCATION_BAND_COUNT)
     this.thresholds = new Float32Array(ALLOCATION_BAND_COUNT)
     this.translatedWordLengths = new Int32Array(ALLOCATION_BAND_COUNT)
-    this.gateWordLengths = new Int32Array(ALLOCATION_BAND_COUNT)
     this.candidateSymbols = new Int32Array(MAX_QUANTIZATION_BAND_COEFFICIENTS)
     this.reconstructedSpectrum = new Float32Array(FRAME_SAMPLES)
     this.unityScaleIndices = new Int32Array(ALLOCATION_BAND_COUNT).fill(15)
@@ -581,12 +580,12 @@ export class EncoderFrameState {
     return this._layeredWork
   }
 
-  /** @returns {Int32Array[]} Layered allocation work words. */
+  /** @returns {AllocationWork[]} Layered allocation work records. */
   get layeredAllocations() {
     if (this._layeredAllocations === null) {
       this._layeredAllocations = Array.from(
         { length: MAX_CHANNELS },
-        () => new Int32Array(ALLOCATION_WORK_WORDS)
+        () => new AllocationWork()
       )
     }
     return this._layeredAllocations

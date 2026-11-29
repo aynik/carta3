@@ -1,27 +1,40 @@
-/** Carta3 layered retained-symbol materialization. */
+/** Carta3 retained-symbol materialization for independent and layered profiles. */
 
-import { AllocationWorkView } from '../../state/allocation.js'
-import { quantizeResidualSymbols } from '../residual.js'
+import { quantizeResidualSymbols } from './residual.js'
+
+/**
+ * Publish selected 132 kbps sound-unit candidates as final syntax.
+ *
+ * @returns {Function} Independent quantization operation.
+ */
+export function promoteSymbols() {
+  return (frame) => {
+    for (let channel = 0; channel < 2; channel++) {
+      frame.soundUnits[channel].copyTo(frame.channelBlocks[channel])
+    }
+    return frame
+  }
+}
 
 /**
  * Materialize one layer's retained residual symbols.
  *
  * @param {object} layer Transaction-local transformed layer state.
- * @param {Int32Array} work Completed allocation word image.
+ * @param {object} allocation Completed structured allocation work.
  * @param {Int32Array} output Caller-owned retained symbol storage.
  * @returns {Int32Array} `output` after quantization.
  */
-function quantizeLayer(layer, work, output) {
-  const allocation = new AllocationWorkView(work)
+function quantizeLayer(layer, allocation, output) {
   output.fill(0)
-  for (let band = 0; band < allocation.activeBandCount; band++) {
-    const mode = allocation.mode(band)
+  const activeBands = Math.max(0, Math.min(32, allocation.activeBandCount))
+  for (let band = 0; band < activeBands; band++) {
+    const mode = allocation.modes[band]
     if (mode !== 0) {
       quantizeResidualSymbols(
         layer.spectrum,
         band,
         mode,
-        allocation.scaleFactor(band),
+        allocation.scaleFactors[band],
         output
       )
     }
@@ -33,7 +46,7 @@ function quantizeLayer(layer, work, output) {
  * Materialize both layers' retained residual symbols.
  *
  * @param {object} context Pipeline ownership context.
- * @returns {Function} Quantization operation.
+ * @returns {Function} Layered quantization operation.
  */
 export function quantizeLayered(context) {
   const symbols = context.bufferPool.encoder.frame.layeredSymbols

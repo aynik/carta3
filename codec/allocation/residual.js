@@ -77,6 +77,72 @@ function measureBand(source, range, mode, scaleFactor) {
 }
 
 /**
+ * Return the shortest active-band prefix preserving a required minimum length.
+ *
+ * @param {ArrayLike<number>} modes Per-band coded word lengths or residual modes.
+ * @param {number} limit Upper band limit.
+ * @param {number} [minimum=1] Minimum retained prefix length.
+ * @returns {i32} Trimmed active-band prefix length.
+ */
+export function activeBandPrefixLength(modes, limit, minimum = 1) {
+  const floor = Math.min(minimum, limit)
+  let count = limit
+  while (count > floor && modes[count - 1] === 0) count--
+  return count
+}
+
+/**
+ * Count exact syntax bits for one residual band without computing error or energy.
+ *
+ * @param {Float32Array} source Complete residual spectrum.
+ * @param {number} band Quantization-unit index.
+ * @param {number} mode Residual mode, or zero for an omitted band.
+ * @param {number} scaleFactor Six-bit scale-factor index.
+ * @returns {i32} Exact coded bits for the band.
+ * @nativeUnchecked The caller validates the source range; quantizer masks bound
+ * all codebook indices.
+ */
+export function countResidualBandBits(source, band, mode, scaleFactor) {
+  const range = residualBandRange(source, band)
+  if (mode === 0) return 0
+  validateResidualSyntax(mode, scaleFactor)
+  const codebook = residualCodebook(mode)
+  const quantizerScale = residualQuantGroupScale(mode, scaleFactor)
+  const bitLengths = codebook.bitLengths
+  /** @type {i32} */
+  const start = range.start
+  /** @type {i32} */
+  const end = range.end
+  let bits = 6
+  if (codebook.paired) {
+    for (let line = start; line + 1 < end; line += 2) {
+      const first = quantizeResidualCoefficient(
+        Math.fround(source[line]),
+        quantizerScale,
+        3
+      )
+      const second = quantizeResidualCoefficient(
+        Math.fround(source[line + 1]),
+        quantizerScale,
+        3
+      )
+      bits += bitLengths[second + first * 4]
+    }
+  } else {
+    const symbolMask = RESIDUAL_SYMBOL_MASKS[mode - 2]
+    for (let line = start; line < end; line++) {
+      const symbol = quantizeResidualCoefficient(
+        Math.fround(source[line]),
+        quantizerScale,
+        symbolMask
+      )
+      bits += bitLengths[symbol]
+    }
+  }
+  return bits
+}
+
+/**
  * Measure exact syntax bits, reconstruction error, and energy for one band.
  *
  * @param {Float32Array} source Complete residual spectrum.
