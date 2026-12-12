@@ -12,7 +12,7 @@ import {
   validateResidualSyntax,
 } from '../quantization/residual.js'
 import { float32FromBits } from '../utils.js'
-import { BitCounter, BitWriter, writeBitsAt } from './bitstream.js'
+import { writeBitsAt } from './bitstream.js'
 
 export { validateResidualSyntax }
 
@@ -94,7 +94,7 @@ export function residualCodebook(mode) {
  * @param {object} range Coefficient range.
  * @param {number} mode Residual coding mode.
  * @param {number} scaleFactor Six-bit scale-factor index.
- * @param {object} sink Bit writer or counter.
+ * @param {BitWriter} sink Bit writer or counter.
  * @returns {number} Codeword bits written.
  */
 function writeSymbols(source, range, mode, scaleFactor, sink) {
@@ -107,8 +107,8 @@ function writeSymbols(source, range, mode, scaleFactor, sink) {
   const end = range.end
   /** @type {i32} */
   const start = sink.bitPosition
-  const countOnly = sink.write === BitCounter.prototype.write
-  const output = sink.write === BitWriter.prototype.write ? sink.buffer : null
+  const output = sink.buffer
+  const countOnly = output === null
   /** @type {i32} */
   let position = start
   /** @type {i32} */
@@ -154,7 +154,7 @@ function writeSymbols(source, range, mode, scaleFactor, sink) {
  * @param {number} band Quantization-unit index.
  * @param {number} mode Residual quantization mode.
  * @param {number} scaleFactor Six-bit scale-factor index.
- * @param {object} sink Bit writer.
+ * @param {BitWriter} sink Bit writer.
  * @returns {number} Codeword bits written.
  */
 export function writeQuantizedResidualSymbols(
@@ -174,7 +174,7 @@ export function writeQuantizedResidualSymbols(
   const end = range.end
   /** @type {i32} */
   const start = sink.bitPosition
-  const output = sink.write === BitWriter.prototype.write ? sink.buffer : null
+  const output = sink.buffer
   /** @type {i32} */
   let position = start
   if (codebook.paired) {
@@ -218,7 +218,7 @@ export function writeQuantizedResidualSymbols(
  * @param {number} band Quantization-unit index.
  * @param {number} mode Residual quantization mode.
  * @param {number} scaleFactor Six-bit scale-factor index.
- * @param {object} sink Bit writer or counter.
+ * @param {BitWriter} sink Bit writer or counter.
  * @returns {number} Codeword bits written.
  */
 export function writeResidualSymbols(source, band, mode, scaleFactor, sink) {
@@ -234,7 +234,7 @@ export function writeResidualSymbols(source, band, mode, scaleFactor, sink) {
  * @param {number} band Quantization-unit index.
  * @param {number} mode Residual quantization mode.
  * @param {number} scaleFactor Six-bit scale-factor index.
- * @param {object} sink Bit writer or counter.
+ * @param {BitWriter} sink Bit writer or counter.
  * @returns {number} Total bits written.
  */
 export function writeResidualBand(source, band, mode, scaleFactor, sink) {

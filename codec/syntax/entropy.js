@@ -8,7 +8,7 @@ import {
   WORD_LENGTH_QUANTIZER_LEVELS,
   WORD_LENGTH_VALUE_BITS,
 } from '../core/tables.js'
-import { BitCounter, BitReader, BitWriter, writeBitsAt } from './bitstream.js'
+import { BitReader, writeBitsAt } from './bitstream.js'
 
 /** Paired mode-1 spectral reconstruction values indexed by compact pair rank. */
 const PAIR_RECONSTRUCTION_SCALES = new Float32Array([
@@ -283,7 +283,7 @@ export function measureHuffmanBits(
  *
  * @param {HuffmanTable} table One word-length Huffman table.
  * @param {Int32Array} values Signed symbols in encoder representation.
- * @param {object} sink Bit writer or counter.
+ * @param {BitWriter} sink Bit writer or counter.
  * @param {number} [count] Number of values to write.
  * @param {i32} [start=0] First symbol in the source row.
  * @returns {number} Number of bits written.
@@ -295,7 +295,7 @@ export function writeHuffman(
   count = values.length,
   start = 0
 ) {
-  if (sink instanceof BitCounter) {
+  if (sink.buffer === null) {
     const bits = measureHuffmanBits(table, values, count, start)
     const position = sink.bitPosition
     sink.bitPosition = position + bits
@@ -314,7 +314,8 @@ export function writeHuffman(
   const mask = table.valueMask
   const valueBits = table.valueBits
   const startBit = sink.bitPosition
-  const output = sink.write === BitWriter.prototype.write ? sink.buffer : null
+  /** @type {Uint8Array} */
+  const output = sink.buffer
   /** @type {i32} */
   let position = startBit
   for (let index = start; index < end; index += stride) {

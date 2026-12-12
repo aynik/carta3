@@ -13,7 +13,7 @@ import {
  *
  * @param {object} layer
  * @param {object} allocation
- * @param {object} sink
+ * @param {BitWriter} sink
  * @param {Function} writeSymbols
  * @param {object} [options]
  * @returns {number}

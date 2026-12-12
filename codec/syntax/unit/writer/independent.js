@@ -25,7 +25,7 @@ function validateUnitCount(unitCount) {
  * Write an independent sound-unit channel header.
  *
  * @param {object} syntax
- * @param {object} sink
+ * @param {BitWriter} sink
  */
 function writeHeader(syntax, sink) {
   validateUnitCount(syntax.componentGroupCount)
@@ -37,7 +37,7 @@ function writeHeader(syntax, sink) {
  * Write admitted tone components and return their total item count.
  *
  * @param {object} syntax
- * @param {object} sink
+ * @param {BitWriter} sink
  * @returns {number}
  */
 function writeToneComponents(syntax, sink) {
@@ -112,7 +112,7 @@ function writeToneComponents(syntax, sink) {
  * Write spectrum allocation metadata and quantized Huffman payload.
  *
  * @param {object} syntax
- * @param {object} sink
+ * @param {BitWriter} sink
  */
 function writeSpectrum(syntax, sink) {
   if (syntax.spectrumTableIndex !== 0 && syntax.spectrumTableIndex !== 1) {
@@ -158,7 +158,7 @@ function writeSpectrum(syntax, sink) {
  * Traverse one complete sound unit through a writer or exact counter.
  *
  * @param {object} syntax
- * @param {object} sink
+ * @param {BitWriter} sink
  */
 function writeSoundUnit(syntax, sink) {
   writeHeader(syntax, sink)

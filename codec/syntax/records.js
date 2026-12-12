@@ -55,7 +55,7 @@ export class IndependentChannelHeader {
   /**
    * Write the header to a bit sink.
    *
-   * @param {object} sink Bit writer or exact counter.
+   * @param {BitWriter} sink Bit writer or exact counter.
    * @returns {void}
    */
   pack(sink) {
@@ -196,7 +196,7 @@ export class SpectrumAllocation {
   /**
    * Write allocation metadata to a bit sink.
    *
-   * @param {object} sink Bit writer or exact counter.
+   * @param {BitWriter} sink Bit writer or exact counter.
    * @returns {void}
    */
   pack(sink) {
@@ -256,7 +256,7 @@ export class ToneSectionHeader {
   /**
    * Write a tone-section header.
    *
-   * @param {object} sink Bit writer or exact counter.
+   * @param {BitWriter} sink Bit writer or exact counter.
    * @returns {void}
    */
   pack(sink) {
@@ -305,7 +305,7 @@ export class ToneRegionHeader {
   /**
    * Write one tone-region descriptor.
    *
-   * @param {object} sink Bit writer or exact counter.
+   * @param {BitWriter} sink Bit writer or exact counter.
    * @returns {void}
    */
   pack(sink) {
@@ -353,7 +353,7 @@ export class ToneListCount {
   /**
    * Write a tone list count.
    *
-   * @param {object} sink Bit writer or exact counter.
+   * @param {BitWriter} sink Bit writer or exact counter.
    * @returns {void}
    */
   pack(sink) {
@@ -391,7 +391,7 @@ export class ToneItemHeader {
   /**
    * Write one tone item header.
    *
-   * @param {object} sink Bit writer or exact counter.
+   * @param {BitWriter} sink Bit writer or exact counter.
    * @returns {void}
    */
   pack(sink) {

@@ -61,7 +61,7 @@ export function gainRecordBits(record) {
  * Pack ordered transform-unit gain records.
  *
  * @param {object[]} records
- * @param {object} sink
+ * @param {BitWriter} sink
  * @param {number} [unitCount] Number of leading transform-unit records to pack.
  * @returns {void}
  */
@@ -84,7 +84,7 @@ export function packGainRecords(records, sink, unitCount = records.length) {
  *
  * @param {Uint32Array[]} pairBlocks Per-subband layered pair-block words.
  * @param {number} unitCount Active transform-unit count.
- * @param {object} sink Bit writer or counter.
+ * @param {BitWriter} sink Bit writer or counter.
  * @returns {void}
  */
 export function packPairBlockGains(pairBlocks, unitCount, sink) {
