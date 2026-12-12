@@ -18,7 +18,7 @@ import {
 /**
  * Decode pair-block gain tables for all active transform units.
  *
- * @param {object} reader
+ * @param {BitReader} reader
  * @param {number} unitMode
  * @param {object} decoded
  * @returns {number}
@@ -52,7 +52,7 @@ function decodePairTables(reader, unitMode, decoded) {
 /**
  * Decode one bounded Huffman run and retain its reconstruction scale.
  *
- * @param {object} reader
+ * @param {BitReader} reader
  * @param {number} tableSelector
  * @param {number} codeIndex
  * @param {number} scale
@@ -71,7 +71,7 @@ function decodeRun(reader, tableSelector, codeIndex, scale, start, count) {
 /**
  * Decode tone regions and append their residual reconstruction runs.
  *
- * @param {object} reader
+ * @param {BitReader} reader
  * @param {number} unitMode
  * @param {object} decoded
  * @param {number} coefficientExtent
@@ -147,7 +147,7 @@ function decodeToneResiduals(reader, unitMode, decoded, coefficientExtent) {
 /**
  * Decode primary spectrum allocation and append its Huffman runs.
  *
- * @param {object} reader
+ * @param {BitReader} reader
  * @param {object} decoded
  * @returns {number}
  */

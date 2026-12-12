@@ -21,21 +21,53 @@ const PAIR_RECONSTRUCTION_RANKS = new Int8Array([
 ])
 
 /**
- * @typedef {object} HuffmanTable
- * @property {i32} valueBits Bits per unpacked symbol.
- * @property {i32} valuesPerCodeword Symbols grouped into one codeword.
- * @property {i32} valueMask Mask for an unpacked symbol.
- * @property {Uint16Array} codes Right-aligned Huffman codewords.
- * @property {Uint8Array} bitLengths Codeword lengths by symbol.
- * @property {i32} maxCodeLength Longest codeword in the table.
- * @property {Int16Array} decodeSymbols Symbols indexed by codeword and length.
+ * Immutable canonical Huffman table with bounded direct prefix lookup.
+ *
+ * @nativeStable Own data descriptors and field order stay fixed after construction.
  */
+class HuffmanTable {
+  /**
+   * @param {i32} valueBits Bits per unpacked symbol.
+   * @param {i32} valuesPerCodeword Symbols grouped into one codeword.
+   * @param {i32} valueMask Mask for an unpacked symbol.
+   * @param {Uint16Array} codes Right-aligned Huffman codewords.
+   * @param {Uint8Array} bitLengths Codeword lengths by symbol.
+   * @param {i32} maxCodeLength Longest codeword in the table.
+   * @param {Int16Array} decodeSymbols Symbols indexed by codeword and length.
+   * @param {i32} prefixBits Direct prefix lookup width.
+   * @param {Int16Array} prefixSymbols Direct prefix symbol lookup, or -1 to fall back.
+   * @param {Uint8Array} prefixLengths Direct prefix codeword lengths.
+   */
+  constructor(
+    valueBits,
+    valuesPerCodeword,
+    valueMask,
+    codes,
+    bitLengths,
+    maxCodeLength,
+    decodeSymbols,
+    prefixBits,
+    prefixSymbols,
+    prefixLengths
+  ) {
+    this.valueBits = valueBits
+    this.valuesPerCodeword = valuesPerCodeword
+    this.valueMask = valueMask
+    this.codes = codes
+    this.bitLengths = bitLengths
+    this.maxCodeLength = maxCodeLength
+    this.decodeSymbols = decodeSymbols
+    this.prefixBits = prefixBits
+    this.prefixSymbols = prefixSymbols
+    this.prefixLengths = prefixLengths
+  }
+}
 
 /**
  * Build one immutable Huffman family from compact code/length pairs.
  *
  * @param {ArrayLike<number>} pairs
- * @returns {object[]}
+ * @returns {Array<HuffmanTable|null>}
  */
 function buildFamily(pairs) {
   const family = new Array(8).fill(null)
@@ -54,18 +86,33 @@ function buildFamily(pairs) {
       pairIndex++
     }
     const decodeSymbols = new Int16Array(2 ** (maxCodeLength + 1)).fill(-1)
+    const prefixBits = Math.min(maxCodeLength, 8)
+    const prefixSymbols = new Int16Array(1 << prefixBits).fill(-1)
+    const prefixLengths = new Uint8Array(1 << prefixBits)
     for (let entry = 0; entry < entryCount; entry++) {
-      decodeSymbols[2 ** bitLengths[entry] + codes[entry]] = entry
+      const length = bitLengths[entry]
+      const code = codes[entry]
+      decodeSymbols[2 ** length + code] = entry
+      if (length > 0 && length <= prefixBits) {
+        const shift = prefixBits - length
+        const start = code << shift
+        const count = 1 << shift
+        prefixSymbols.fill(entry, start, start + count)
+        prefixLengths.fill(length, start, start + count)
+      }
     }
-    family[wordLength] = {
+    family[wordLength] = new HuffmanTable(
       valueBits,
       valuesPerCodeword,
-      valueMask: 2 ** valueBits - 1,
+      2 ** valueBits - 1,
       codes,
       bitLengths,
       maxCodeLength,
       decodeSymbols,
-    }
+      prefixBits,
+      prefixSymbols,
+      prefixLengths
+    )
   }
   if (pairIndex * 2 !== pairs.length) {
     throw new Error('ATRAC3 Huffman row geometry is inconsistent')
@@ -287,6 +334,108 @@ export function writeHuffman(
 }
 
 /**
+ * Decode a complete Huffman run directly from a BitReader buffer using prefix lookup.
+ *
+ * @param {HuffmanTable} table
+ * @param {BitReader} reader
+ * @param {i32} codeIndex
+ * @param {i32} wordLength
+ * @param {i32} sampleCount
+ * @param {Float32Array} output
+ * @returns {Float32Array}
+ * @nativeUnchecked Buffer bounds are checked before every byte read and output is sized to sampleCount.
+ */
+function readHuffmanRunDirect(
+  table,
+  reader,
+  codeIndex,
+  wordLength,
+  sampleCount,
+  output
+) {
+  const buffer = reader.buffer
+  const byteLength = buffer.length
+  const decodeSymbols = table.decodeSymbols
+  const maxCodeLength = table.maxCodeLength
+  const prefixBits = table.prefixBits
+  const prefixSymbols = table.prefixSymbols
+  const prefixLengths = table.prefixLengths
+  const prefixShift = 16 - prefixBits
+  /** @type {i32} */
+  let position = reader.bitPosition
+
+  if (codeIndex === 0) {
+    for (let index = 0; index < sampleCount; index += 2) {
+      const byteIndex = position >> 3
+      const bitOffset = position & 7
+      const b0 = byteIndex < byteLength ? buffer[byteIndex] : 0
+      const b1 = byteIndex + 1 < byteLength ? buffer[byteIndex + 1] : 0
+      const prefix = (((b0 << 8) | b1) << bitOffset) & 0xffff
+      let symbol = prefixSymbols[prefix >> prefixShift]
+      if (symbol >= 0) {
+        position = (position + prefixLengths[prefix >> prefixShift]) | 0
+      } else {
+        let code = 0
+        for (let width = 1; width <= maxCodeLength; width++) {
+          const bi = position >> 3
+          const bit =
+            bi < byteLength ? (buffer[bi] >>> (7 - (position & 7))) & 1 : 0
+          code = (code << 1) | bit
+          position++
+          symbol = decodeSymbols[(1 << width) + code]
+          if (symbol >= 0) break
+        }
+        if (symbol < 0) {
+          reader.bitPosition = position
+          throw new RangeError('Invalid ATRAC3 Huffman codeword')
+        }
+      }
+      const rank = PAIR_RECONSTRUCTION_RANKS[symbol]
+      if (rank < 0) {
+        reader.bitPosition = position
+        throw new RangeError('Invalid paired ATRAC3 spectral symbol')
+      }
+      output[index] = PAIR_RECONSTRUCTION_SCALES[rank]
+      output[index + 1] = PAIR_RECONSTRUCTION_SCALES[rank + 1]
+    }
+    reader.bitPosition = position
+    return output
+  }
+
+  const values = SPECTRAL_RECONSTRUCTION_VALUES[codeIndex]
+  for (let index = 0; index < sampleCount; index++) {
+    const byteIndex = position >> 3
+    const bitOffset = position & 7
+    const b0 = byteIndex < byteLength ? buffer[byteIndex] : 0
+    const b1 = byteIndex + 1 < byteLength ? buffer[byteIndex + 1] : 0
+    const prefix = (((b0 << 8) | b1) << bitOffset) & 0xffff
+    let symbol = prefixSymbols[prefix >> prefixShift]
+    if (symbol >= 0) {
+      position = (position + prefixLengths[prefix >> prefixShift]) | 0
+    } else {
+      let code = 0
+      for (let width = 1; width <= maxCodeLength; width++) {
+        const bi = position >> 3
+        const bit =
+          bi < byteLength ? (buffer[bi] >>> (7 - (position & 7))) & 1 : 0
+        code = (code << 1) | bit
+        position++
+        symbol = decodeSymbols[(1 << width) + code]
+        if (symbol >= 0) break
+      }
+      if (symbol < 0) {
+        reader.bitPosition = position
+        throw new RangeError('Invalid ATRAC3 Huffman codeword')
+      }
+    }
+    const rank = reconstructionRank(symbol, wordLength)
+    output[index] = values[rank]
+  }
+  reader.bitPosition = position
+  return output
+}
+
+/**
  * Decode one complete sound-unit Huffman run to reconstruction values.
  *
  * @param {object} reader Bit reader positioned at the first codeword.
@@ -301,11 +450,25 @@ export function readHuffmanRun(reader, tableSelector, codeIndex, sampleCount) {
   if (!table || !Number.isInteger(sampleCount) || sampleCount < 0) {
     throw new RangeError('Invalid ATRAC3 Huffman run geometry')
   }
+  if (codeIndex === 0 && (sampleCount & 1) !== 0) {
+    throw new RangeError('Paired ATRAC3 Huffman run must be even')
+  }
   const output = new Float32Array(sampleCount)
+  if (
+    reader.read === BitReader.prototype.read &&
+    reader.bitPosition >= 0 &&
+    reader.buffer instanceof Uint8Array
+  ) {
+    return readHuffmanRunDirect(
+      table,
+      reader,
+      codeIndex | 0,
+      wordLength | 0,
+      sampleCount | 0,
+      output
+    )
+  }
   if (codeIndex === 0) {
-    if ((sampleCount & 1) !== 0) {
-      throw new RangeError('Paired ATRAC3 Huffman run must be even')
-    }
     for (let index = 0; index < sampleCount; index += 2) {
       const symbol = readHuffmanSymbol(table, reader)
       const rank = PAIR_RECONSTRUCTION_RANKS[symbol]
